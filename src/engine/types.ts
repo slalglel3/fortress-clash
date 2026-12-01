@@ -170,6 +170,7 @@ export interface TurnResolution {
   facing: 1 | -1;
   projectiles: ProjectileSeed[];
   impacts: ProjectileImpact[];
+  windUsed: number;
   nextWind: number;
   suddenDeathActive: boolean;
 }

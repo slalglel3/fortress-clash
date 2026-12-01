@@ -240,8 +240,9 @@ export class FortressMatch {
       this.turnNumber,
     );
 
+    const preTurnWind = this.wind;
     const impacts = projectiles.map((proj) => {
-      const flight = simulateProjectileFlight(proj, this.terrain, this.combatants, this.wind, this.suddenDeath);
+      const flight = simulateProjectileFlight(proj, this.terrain, this.combatants, preTurnWind, this.suddenDeath);
       this.applyImpact(proj.ownerSlotIndex, flight.impact);
       return flight.impact;
     });
@@ -277,6 +278,7 @@ export class FortressMatch {
       facing: shooter.facing,
       projectiles,
       impacts,
+      windUsed: preTurnWind,
       nextWind,
       suddenDeathActive: this.suddenDeath,
     };
@@ -294,6 +296,7 @@ export class FortressMatch {
     shooter.activeItem = null;
     shooter.delay += 200;
     this.tickHazards();
+    const preTurnWind = this.wind;
     const nextWind = this.rollWind(this.wind);
     this.wind = nextWind;
     this.turnNumber += 1;
@@ -311,6 +314,7 @@ export class FortressMatch {
       facing: shooter.facing,
       projectiles: [],
       impacts: [],
+      windUsed: preTurnWind,
       nextWind,
       suddenDeathActive: this.suddenDeath,
     };

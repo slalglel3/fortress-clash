@@ -82,7 +82,7 @@ export function buildProjectileSeeds(
       const spawnX = pivotX + Math.cos(rad) * (tankDef.barrelLength + 6);
       const spawnY = pivotY + Math.sin(rad) * (tankDef.barrelLength + 6);
 
-      const seqDelay = weapon.sequentialBurst ? i * 0.24 : 0;
+      const seqDelay = weapon.sequentialBurst ? i * (count >= 4 ? 0.11 : 0.22) : 0;
       const burstDelay = b * 0.42;
 
       seeds.push({
@@ -98,6 +98,7 @@ export function buildProjectileSeeds(
         damage: isTeleport ? 0 : Math.round(weapon.damage * dmgScale),
         explosionRadius: isTeleport ? 0 : Math.round(weapon.explosionRadius * radScale),
         special: isTeleport ? 'none' : weapon.special,
+        projectileVisual: isTeleport ? 'teleport' : weapon.projectileVisual,
         isTeleport,
         color: isTeleport ? '#38bdf8' : weapon.color,
         trailColor: isTeleport ? 'rgba(56, 189, 248, 0.85)' : weapon.trailColor,
@@ -272,7 +273,10 @@ function computeImpactResult(
     const tx = target.x;
     const ty = target.y - 16;
 
-    const effRadius = seed.explosionRadius + def.bodyRadius + (seed.special === 'gravity' ? 56 : 6);
+    const effRadius =
+      seed.explosionRadius +
+      def.bodyRadius +
+      (seed.special === 'gravity' ? 56 : seed.special === 'emp_chain' ? 22 : seed.special === 'seismic' ? 14 : 6);
     let dist = Math.hypot(tx - hitX, ty - hitY);
 
     // Orbital laser also hits anyone in the vertical column above impact
@@ -292,6 +296,11 @@ function computeImpactResult(
       const pull = Math.min(48, Math.abs(dx) * 0.65 + 16);
       knockbackX = Math.sign(dx) * pull;
       knockbackY = -12;
+    } else if (seed.special === 'seismic') {
+      const dx = tx - hitX;
+      const dir = dx === 0 ? (target.slotIndex % 2 === 0 ? 1 : -1) : Math.sign(dx);
+      knockbackX = dir * Math.round(32 * ratio);
+      knockbackY = -Math.round(16 * ratio);
     } else {
       const dx = tx - hitX;
       const dir = dx === 0 ? (target.slotIndex % 2 === 0 ? 1 : -1) : Math.sign(dx);
@@ -299,28 +308,30 @@ function computeImpactResult(
       knockbackY = -Math.round(8 * ratio);
     }
 
+    const delayPenalty = seed.special === 'emp_chain' ? Math.round(135 * ratio) : undefined;
     const willDie = target.hp - dmg <= 0;
     damageEvents.push({
       targetSlotIndex: target.slotIndex,
       damage: dmg,
       knockbackX,
       knockbackY,
+      delayPenalty,
       killed: willDie,
       deathReason: willDie ? 'hp' : undefined,
     });
   }
 
   let hazardCreated: HazardZone | undefined;
-  if (seed.special === 'hazard') {
+  if (seed.special === 'hazard' || seed.special === 'napalm') {
     hazardCreated = {
       id: `haz_${seed.id}`,
       x: hitX,
       y: hitY,
       radius: Math.round(seed.explosionRadius * 1.15),
-      damagePerTurn: Math.round(75 * damageMultiplier),
+      damagePerTurn: Math.round((seed.special === 'napalm' ? 82 : 75) * damageMultiplier),
       turnsRemaining: 3,
       ownerSlotIndex: seed.ownerSlotIndex,
-      color: '#22c55e',
+      color: seed.special === 'napalm' ? '#f97316' : '#22c55e',
     };
   }
 

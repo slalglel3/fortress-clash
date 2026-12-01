@@ -1,4 +1,16 @@
-export type TankId = 'cannon' | 'carrot' | 'missile' | 'duke' | 'ion' | 'supertank';
+export type TankId =
+  | 'venom'
+  | 'titan'
+  | 'bolt'
+  | 'aquila'
+  | 'grizzly'
+  | 'spectre'
+  | 'phoenix'
+  | 'cyclone'
+  | 'stinger'
+  | 'gauss'
+  | 'gecko'
+  | 'hammer';
 
 export type WeaponSlot = 1 | 2;
 
@@ -9,6 +21,44 @@ export type MapId = 'sky_citadel' | 'volcano' | 'sunset_canyon';
 export type AiDifficulty = 'easy' | 'normal' | 'hard';
 
 export type TeamMode = 'ffa' | 'teams2' | 'teams3' | 'teams4';
+
+export type WeaponSpecial =
+  | 'none'
+  | 'ap'
+  | 'homing'
+  | 'hazard'
+  | 'orbital'
+  | 'gravity'
+  | 'emp_chain'
+  | 'napalm'
+  | 'gatling_rain'
+  | 'seismic';
+
+export type ProjectileVisual =
+  | 'venom_acid'
+  | 'titan_heavy'
+  | 'titan_ap'
+  | 'bolt_arc'
+  | 'bolt_emp'
+  | 'aquila_shell'
+  | 'aquila_beacon'
+  | 'grizzly_he'
+  | 'grizzly_cluster'
+  | 'spectre_stealth'
+  | 'spectre_homing'
+  | 'phoenix_fire'
+  | 'phoenix_napalm'
+  | 'cyclone_bullet'
+  | 'cyclone_storm'
+  | 'stinger_rocket'
+  | 'stinger_homing'
+  | 'gauss_plasma'
+  | 'gauss_vortex'
+  | 'gecko_mortar'
+  | 'gecko_acid'
+  | 'hammer_siege'
+  | 'hammer_quake'
+  | 'teleport';
 
 export interface WeaponDef {
   slot: WeaponSlot;
@@ -23,7 +73,8 @@ export interface WeaponDef {
   projectileCount: number;
   spreadAngleDeg: number;
   sequentialBurst: boolean;
-  special: 'none' | 'ap' | 'homing' | 'hazard' | 'orbital' | 'gravity';
+  special: WeaponSpecial;
+  projectileVisual: ProjectileVisual;
   color: string;
   trailColor: string;
 }
@@ -128,7 +179,8 @@ export interface ProjectileSeed {
   windFactor: number;
   damage: number;
   explosionRadius: number;
-  special: WeaponDef['special'];
+  special: WeaponSpecial;
+  projectileVisual: ProjectileVisual;
   isTeleport: boolean;
   color: string;
   trailColor: string;
@@ -146,6 +198,7 @@ export interface ProjectileImpact {
     damage: number;
     knockbackX: number;
     knockbackY: number;
+    delayPenalty?: number;
     killed: boolean;
     deathReason?: 'hp' | 'bungee';
   }>;

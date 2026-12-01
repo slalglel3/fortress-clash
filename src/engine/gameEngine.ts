@@ -343,6 +343,9 @@ export class FortressMatch {
 
       const actualDmg = Math.min(target.hp, dmg.damage);
       target.hp = Math.max(0, target.hp - dmg.damage);
+      if (dmg.delayPenalty && target.hp > 0) {
+        target.delay += dmg.delayPenalty;
+      }
       if (shooter && target.team !== shooter.team) {
         shooter.damageDealt += actualDmg;
       }

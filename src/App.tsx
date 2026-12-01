@@ -472,20 +472,18 @@ export function App() {
         </p>
       </div>
 
-      {/* 6 Tanks Showcase Strip */}
+      {/* 12 Tanks Showcase Strip (Quarter-View Selection Art) */}
       <div
         style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          gap: '10px',
-          flexWrap: 'wrap',
-          maxWidth: '680px',
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(88px, 1fr))',
+          gap: '8px',
+          maxWidth: '620px',
           width: '100%',
-          background: 'rgba(15, 23, 42, 0.55)',
-          border: '1px solid rgba(148, 163, 184, 0.2)',
+          background: 'rgba(15, 23, 42, 0.58)',
+          border: '1px solid rgba(148, 163, 184, 0.22)',
           borderRadius: '16px',
-          padding: '10px 14px',
+          padding: '10px 12px',
         }}
       >
         {TANK_LIST.map((t) => (
@@ -495,28 +493,27 @@ export function App() {
               display: 'flex',
               flexDirection: 'column',
               alignItems: 'center',
-              gap: '3px',
-              width: '78px',
+              gap: '2px',
             }}
           >
             <div
               style={{
-                width: '66px',
-                height: '46px',
-                minWidth: '66px',
-                minHeight: '46px',
+                width: '64px',
+                height: '44px',
+                minWidth: '64px',
+                minHeight: '44px',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
               }}
             >
               <img
-                src={`/assets/tanks/${t.id}_full.png`}
+                src={`/assets/tanks/${t.id}_quarter.png`}
                 alt={t.name}
                 style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}
               />
             </div>
-            <span style={{ fontSize: '11px', fontWeight: 800, color: '#e2e8f0' }}>{t.name}</span>
+            <span style={{ fontSize: '10.5px', fontWeight: 800, color: '#e2e8f0', whiteSpace: 'nowrap' }}>{t.name}</span>
           </div>
         ))}
       </div>
@@ -538,10 +535,10 @@ export function App() {
               mapId: 'sky_citadel',
               teamMode: 'teams2',
               combatants: [
-                { slotIndex: 0, id: 'p0', name: '나 (캐논)', kind: 'human', aiDifficulty: 'normal', tankId: 'cannon', team: 0, color: '#38bdf8' },
-                { slotIndex: 1, id: 'p1', name: 'AI 캐롯', kind: 'ai', aiDifficulty: 'normal', tankId: 'carrot', team: 1, color: '#fb7185' },
-                { slotIndex: 2, id: 'p2', name: 'AI 이온', kind: 'ai', aiDifficulty: 'normal', tankId: 'ion', team: 0, color: '#38bdf8' },
-                { slotIndex: 3, id: 'p3', name: 'AI 듀크', kind: 'ai', aiDifficulty: 'normal', tankId: 'duke', team: 1, color: '#fb7185' },
+                { slotIndex: 0, id: 'p0', name: '나 (타이탄)', kind: 'human', aiDifficulty: 'normal', tankId: 'titan', team: 0, color: '#38bdf8' },
+                { slotIndex: 1, id: 'p1', name: 'AI 베놈', kind: 'ai', aiDifficulty: 'normal', tankId: 'venom', team: 1, color: '#fb7185' },
+                { slotIndex: 2, id: 'p2', name: 'AI 볼트', kind: 'ai', aiDifficulty: 'normal', tankId: 'bolt', team: 0, color: '#38bdf8' },
+                { slotIndex: 3, id: 'p3', name: 'AI 피닉스IX', kind: 'ai', aiDifficulty: 'normal', tankId: 'phoenix', team: 1, color: '#fb7185' },
               ],
             });
           }}

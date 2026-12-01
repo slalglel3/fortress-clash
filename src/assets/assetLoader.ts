@@ -1,12 +1,11 @@
-import type { ItemId, MapId, TankId } from '../engine/types';
+import type { ItemId, MapId, ProjectileVisual, TankId } from '../engine/types';
 
 export interface LoadedAssets {
   tanks: Record<
     TankId,
     {
-      full: HTMLImageElement;
-      hull: HTMLImageElement;
-      barrel: HTMLImageElement;
+      quarter: HTMLImageElement;
+      side: HTMLImageElement;
     }
   >;
   backgrounds: Record<MapId, HTMLImageElement>;
@@ -26,28 +25,41 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve) => {
     const img = new Image();
     img.onload = () => resolve(img);
-    img.onerror = () => resolve(img); // Graceful fallback without blocking
+    img.onerror = () => resolve(img);
     img.src = src;
   });
 }
 
 let cachedPromise: Promise<LoadedAssets> | null = null;
 
+export const ALL_TANK_IDS: TankId[] = [
+  'venom',
+  'titan',
+  'bolt',
+  'aquila',
+  'grizzly',
+  'spectre',
+  'phoenix',
+  'cyclone',
+  'stinger',
+  'gauss',
+  'gecko',
+  'hammer',
+];
+
 export function loadAllGameAssets(): Promise<LoadedAssets> {
   if (cachedPromise) return cachedPromise;
 
-  const tankIds: TankId[] = ['cannon', 'carrot', 'missile', 'duke', 'ion', 'supertank'];
   const mapIds: MapId[] = ['sky_citadel', 'volcano', 'sunset_canyon'];
 
   cachedPromise = (async () => {
     const tankEntries = await Promise.all(
-      tankIds.map(async (id) => {
-        const [full, hull, barrel] = await Promise.all([
-          loadImage(`/assets/tanks/${id}_full.png`),
-          loadImage(`/assets/tanks/${id}_hull.png`),
-          loadImage(`/assets/tanks/${id}_barrel.png`),
+      ALL_TANK_IDS.map(async (id) => {
+        const [quarter, side] = await Promise.all([
+          loadImage(`/assets/tanks/${id}_quarter.png`),
+          loadImage(`/assets/tanks/${id}_side.png`),
         ]);
-        return [id, { full, hull, barrel }] as const;
+        return [id, { quarter, side }] as const;
       }),
     );
 
@@ -97,10 +109,15 @@ export function loadAllGameAssets(): Promise<LoadedAssets> {
   return cachedPromise;
 }
 
-export function getProjectilePropKey(tankId: TankId): keyof LoadedAssets['props'] {
-  if (tankId === 'carrot' || tankId === 'missile') return 'proj_carrot';
-  if (tankId === 'duke') return 'proj_bio';
-  if (tankId === 'ion') return 'proj_plasma';
+export function getProjectilePropKey(visual: ProjectileVisual | TankId): keyof LoadedAssets['props'] {
+  if (visual === 'teleport') return 'item_teleport';
+  if (visual === 'venom_acid' || visual === 'gecko_acid') return 'proj_bio';
+  if (visual === 'gauss_plasma' || visual === 'gauss_vortex' || visual === 'bolt_arc' || visual === 'bolt_emp') {
+    return 'proj_plasma';
+  }
+  if (visual === 'stinger_rocket' || visual === 'stinger_homing' || visual === 'spectre_homing') {
+    return 'proj_carrot';
+  }
   return 'proj_cannonball';
 }
 

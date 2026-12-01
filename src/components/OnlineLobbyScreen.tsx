@@ -289,7 +289,7 @@ export function OnlineLobbyScreen({
                     roomName: `${nickname}의 8인 전장`,
                     mapId: 'sky_citadel',
                     teamMode: 'teams2',
-                    tankId: 'cannon',
+                    tankId: 'titan',
                   });
                 }}
                 style={{
@@ -560,7 +560,7 @@ export function OnlineLobbyScreen({
                           }}
                         >
                           <img
-                            src={`/assets/tanks/${s.tankId}_full.png`}
+                            src={`/assets/tanks/${s.tankId}_quarter.png`}
                             alt={tankDef.name}
                             style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}
                           />

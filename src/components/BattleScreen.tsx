@@ -96,11 +96,26 @@ export function BattleScreen({
       .slice(0, 5);
   }, [snapshot.combatants]);
 
-  // Keep viewport orientation responsive
+  // Keep viewport orientation responsive across WebView initial layout, rotation, and visualViewport changes
   useEffect(() => {
-    const onResize = () => setIsLandscape(window.innerWidth >= window.innerHeight);
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
+    const syncOrientation = () => {
+      const vw = window.visualViewport?.width ?? window.innerWidth;
+      const vh = window.visualViewport?.height ?? window.innerHeight;
+      setIsLandscape(vw >= vh);
+    };
+    syncOrientation();
+    const raf1 = requestAnimationFrame(syncOrientation);
+    const timer = window.setTimeout(syncOrientation, 120);
+    window.addEventListener('resize', syncOrientation);
+    window.addEventListener('orientationchange', syncOrientation);
+    window.visualViewport?.addEventListener('resize', syncOrientation);
+    return () => {
+      cancelAnimationFrame(raf1);
+      window.clearTimeout(timer);
+      window.removeEventListener('resize', syncOrientation);
+      window.removeEventListener('orientationchange', syncOrientation);
+      window.visualViewport?.removeEventListener('resize', syncOrientation);
+    };
   }, []);
 
   // Reset charge preview to active tank's previous power on turn start
@@ -234,210 +249,23 @@ export function BattleScreen({
 
   return (
     <div
-      className="safe-container"
       style={{
-        flex: 1,
-        display: 'flex',
-        flexDirection: 'column',
-        position: 'relative',
+        position: 'fixed',
+        inset: 0,
+        width: '100%',
+        height: '100%',
         background: '#090f1d',
         overflow: 'hidden',
-        paddingTop: 'max(env(safe-area-inset-top, 0px), 6px)',
-        paddingBottom: 'max(env(safe-area-inset-bottom, 0px), 6px)',
-        paddingLeft: 'max(env(safe-area-inset-left, 0px), 6px)',
-        paddingRight: 'max(env(safe-area-inset-right, 0px), 6px)',
-        gap: '6px',
       }}
     >
-      {/* Top HUD Bar */}
+      {/* 100% Fullscreen Battlefield Canvas */}
       <div
         style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: '8px',
-          background: 'rgba(15, 23, 42, 0.88)',
-          border: '1px solid rgba(148, 163, 184, 0.25)',
-          borderRadius: '12px',
-          padding: '6px 10px',
-          zIndex: 10,
-          flexWrap: isLandscape ? 'nowrap' : 'wrap',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <button
-            onClick={() => {
-              sound.playClick();
-              setConfirmExit(true);
-            }}
-            aria-label="나가기"
-            style={{
-              width: '36px',
-              height: '36px',
-              minWidth: '36px',
-              minHeight: '36px',
-              borderRadius: '10px',
-              background: 'rgba(51, 65, 85, 0.75)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            <ArrowLeft size={18} />
-          </button>
-
-          <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.15 }}>
-            <div style={{ fontSize: '12px', fontWeight: 800, color: '#f8fafc', display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <span>{mapDef.name}</span>
-              <span style={{ color: '#94a3b8' }}>T{snapshot.turnNumber}</span>
-              {snapshot.suddenDeath && (
-                <span
-                  style={{
-                    fontSize: '10px',
-                    background: '#dc2626',
-                    color: '#fff',
-                    padding: '1px 5px',
-                    borderRadius: '6px',
-                  }}
-                >
-                  서든데스 1.5x
-                </span>
-              )}
-            </div>
-            <div style={{ fontSize: '11px', color: activeTank?.color ?? '#cbd5e1', fontWeight: 700 }}>
-              {pendingResolution
-                ? '포탄 비행 중...'
-                : activeTank
-                  ? `${activeTank.name} 턴 (${snapshot.turnTimeLeftSec}s)`
-                  : '종료'}
-            </div>
-          </div>
-        </div>
-
-        {/* Wind Gauge */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-            background: 'rgba(30, 41, 59, 0.9)',
-            border: '1px solid rgba(56, 189, 248, 0.3)',
-            borderRadius: '10px',
-            padding: '4px 10px',
-          }}
-        >
-          <div style={{ width: '16px', height: '16px', minWidth: '16px', minHeight: '16px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <Wind size={15} color="#38bdf8" />
-          </div>
-          <span style={{ fontSize: '12px', fontWeight: 800, color: '#e0f2fe', minWidth: '58px', textAlign: 'center' }}>
-            {snapshot.wind === 0
-              ? '무풍 0'
-              : snapshot.wind > 0
-                ? `바람 → ${snapshot.wind}`
-                : `← ${Math.abs(snapshot.wind)} 바람`}
-          </span>
-        </div>
-
-        {/* Turn Order Queue */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '4px', overflow: 'hidden' }}>
-          {turnQueue.map((c, idx) => (
-            <div
-              key={c.slotIndex}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '4px',
-                padding: '3px 7px',
-                borderRadius: '8px',
-                background: idx === 0 ? 'rgba(255,255,255,0.14)' : 'rgba(30,41,59,0.7)',
-                border: `1.5px solid ${idx === 0 ? c.color : 'rgba(148,163,184,0.2)'}`,
-                fontSize: '11px',
-                fontWeight: 700,
-                whiteSpace: 'nowrap',
-              }}
-            >
-              <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: c.color }} />
-              <span style={{ maxWidth: '56px', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                {c.name}
-              </span>
-            </div>
-          ))}
-        </div>
-
-        {/* Camera & Sound Buttons */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-          <button
-            onClick={() => {
-              sound.playClick();
-              setCameraMode((m) => (m === 'follow' ? 'overview' : 'follow'));
-            }}
-            style={{
-              height: '36px',
-              padding: '0 10px',
-              borderRadius: '10px',
-              background: cameraMode === 'overview' ? '#0284c7' : 'rgba(51, 65, 85, 0.75)',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '5px',
-              fontSize: '12px',
-              fontWeight: 700,
-            }}
-          >
-            <Eye size={15} />
-            <span>{cameraMode === 'overview' ? '추적' : '전체맵'}</span>
-          </button>
-
-          <button
-            onClick={() => {
-              sound.playClick();
-              setCameraMode('follow');
-              setSnapToken((n) => n + 1);
-            }}
-            aria-label="내 탱크로"
-            style={{
-              width: '36px',
-              height: '36px',
-              minWidth: '36px',
-              minHeight: '36px',
-              borderRadius: '10px',
-              background: 'rgba(51, 65, 85, 0.75)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            <Crosshair size={17} />
-          </button>
-
-          <button
-            onClick={() => setSoundOn(sound.toggle())}
-            aria-label="소리 전환"
-            style={{
-              width: '36px',
-              height: '36px',
-              minWidth: '36px',
-              minHeight: '36px',
-              borderRadius: '10px',
-              background: 'rgba(51, 65, 85, 0.75)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            {soundOn ? <Volume2 size={17} /> : <VolumeX size={17} color="#94a3b8" />}
-          </button>
-        </div>
-      </div>
-
-      {/* Main Battlefield Viewport */}
-      <div
-        style={{
-          flex: 1,
-          minHeight: 0,
-          position: 'relative',
-          borderRadius: '14px',
-          overflow: 'hidden',
-          border: '1px solid rgba(148, 163, 184, 0.25)',
+          position: 'absolute',
+          inset: 0,
+          width: '100%',
+          height: '100%',
+          zIndex: 0,
         }}
       >
         <BattlefieldCanvas
@@ -452,67 +280,302 @@ export function BattleScreen({
           onAnimationComplete={onAnimationComplete}
           onDirectAim={(facing, aimAngleDeg) => onAimChange({ facing, aimAngleDeg })}
         />
-
-        {/* Turn Status Banner when waiting for AI or another Human */}
-        {snapshot.phase === 'aiming' && !canControlActive && !pendingResolution && activeTank && (
-          <div
-            style={{
-              position: 'absolute',
-              top: '10px',
-              left: '50%',
-              transform: 'translateX(-50%)',
-              background: 'rgba(15, 23, 42, 0.85)',
-              border: `1.5px solid ${activeTank.color}`,
-              borderRadius: '999px',
-              padding: '5px 14px',
-              fontSize: '12px',
-              fontWeight: 700,
-              color: '#f8fafc',
-              pointerEvents: 'none',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            {activeTank.kind === 'ai'
-              ? `🤖 ${activeTank.name} 조준 계산 중...`
-              : `⏳ ${activeTank.name}의 턴을 기다리는 중...`}
-          </div>
-        )}
-
-        {/* Active Item Pill */}
-        {activeTank?.activeItem && (
-          <div
-            style={{
-              position: 'absolute',
-              top: '10px',
-              right: '10px',
-              background: 'rgba(234, 179, 8, 0.92)',
-              color: '#0f172a',
-              borderRadius: '999px',
-              padding: '4px 12px',
-              fontSize: '12px',
-              fontWeight: 900,
-              pointerEvents: 'none',
-            }}
-          >
-            아이템 적용: {ITEMS[activeTank.activeItem].name}
-          </div>
-        )}
       </div>
 
-      {/* Bottom Fortress Control Deck */}
+      {/* Embedded Translucent Top HUD Overlay */}
       <div
         style={{
-          background: 'rgba(15, 23, 42, 0.92)',
-          border: '1px solid rgba(148, 163, 184, 0.25)',
-          borderRadius: '12px',
+          position: 'absolute',
+          top: 'max(env(safe-area-inset-top, 0px), 6px)',
+          left: 'max(env(safe-area-inset-left, 0px), 8px)',
+          right: 'max(env(safe-area-inset-right, 0px), 8px)',
+          zIndex: 20,
+          pointerEvents: 'none',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '6px',
+          flexWrap: isLandscape ? 'nowrap' : 'wrap',
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+            background: 'rgba(9, 15, 29, 0.56)',
+            backdropFilter: 'blur(8px)',
+            WebkitBackdropFilter: 'blur(8px)',
+            border: '1px solid rgba(255, 255, 255, 0.18)',
+            borderRadius: '12px',
+            padding: '4px 10px 4px 4px',
+            pointerEvents: 'auto',
+          }}
+        >
+          <button
+            onClick={() => {
+              sound.playClick();
+              setConfirmExit(true);
+            }}
+            aria-label="나가기"
+            style={{
+              width: '34px',
+              height: '34px',
+              minWidth: '34px',
+              minHeight: '34px',
+              borderRadius: '9px',
+              background: 'rgba(51, 65, 85, 0.72)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <ArrowLeft size={17} />
+          </button>
+
+          <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.15 }}>
+            <div style={{ fontSize: '12px', fontWeight: 800, color: '#f8fafc', display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <span>{mapDef.name}</span>
+              <span style={{ color: '#cbd5e1' }}>T{snapshot.turnNumber}</span>
+              {snapshot.suddenDeath && (
+                <span
+                  style={{
+                    fontSize: '10px',
+                    background: '#dc2626',
+                    color: '#fff',
+                    padding: '1px 5px',
+                    borderRadius: '6px',
+                  }}
+                >
+                  서든데스 1.5x
+                </span>
+              )}
+            </div>
+            <div style={{ fontSize: '11px', color: activeTank?.color ?? '#cbd5e1', fontWeight: 800 }}>
+              {pendingResolution
+                ? '포탄 착탄 / 연출 중...'
+                : activeTank
+                  ? `${activeTank.name} 턴 (${snapshot.turnTimeLeftSec}s)`
+                  : '종료'}
+            </div>
+          </div>
+        </div>
+
+        {/* Wind Gauge Pill */}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '5px',
+            background: 'rgba(9, 15, 29, 0.56)',
+            backdropFilter: 'blur(8px)',
+            WebkitBackdropFilter: 'blur(8px)',
+            border: '1px solid rgba(56, 189, 248, 0.38)',
+            borderRadius: '11px',
+            padding: '6px 10px',
+            pointerEvents: 'auto',
+          }}
+        >
+          <div style={{ width: '16px', height: '16px', minWidth: '16px', minHeight: '16px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <Wind size={15} color="#38bdf8" />
+          </div>
+          <span style={{ fontSize: '12px', fontWeight: 800, color: '#e0f2fe', minWidth: '58px', textAlign: 'center' }}>
+            {snapshot.wind === 0
+              ? '무풍 0'
+              : snapshot.wind > 0
+                ? `바람 → ${snapshot.wind}`
+                : `← ${Math.abs(snapshot.wind)} 바람`}
+          </span>
+        </div>
+
+        {/* Turn Order Queue Pill */}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '4px',
+            overflow: 'hidden',
+            background: 'rgba(9, 15, 29, 0.52)',
+            backdropFilter: 'blur(8px)',
+            WebkitBackdropFilter: 'blur(8px)',
+            border: '1px solid rgba(255, 255, 255, 0.14)',
+            borderRadius: '11px',
+            padding: '4px 6px',
+            pointerEvents: 'auto',
+          }}
+        >
+          {turnQueue.map((c, idx) => (
+            <div
+              key={c.slotIndex}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '4px',
+                padding: '3px 7px',
+                borderRadius: '8px',
+                background: idx === 0 ? 'rgba(255,255,255,0.18)' : 'rgba(30,41,59,0.55)',
+                border: `1.5px solid ${idx === 0 ? c.color : 'rgba(148,163,184,0.22)'}`,
+                fontSize: '11px',
+                fontWeight: 700,
+                whiteSpace: 'nowrap',
+              }}
+            >
+              <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: c.color }} />
+              <span style={{ maxWidth: '54px', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                {c.name}
+              </span>
+            </div>
+          ))}
+        </div>
+
+        {/* Camera & Sound Buttons */}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '5px',
+            background: 'rgba(9, 15, 29, 0.56)',
+            backdropFilter: 'blur(8px)',
+            WebkitBackdropFilter: 'blur(8px)',
+            border: '1px solid rgba(255, 255, 255, 0.16)',
+            borderRadius: '11px',
+            padding: '4px',
+            pointerEvents: 'auto',
+          }}
+        >
+          <button
+            onClick={() => {
+              sound.playClick();
+              setCameraMode((m) => (m === 'follow' ? 'overview' : 'follow'));
+            }}
+            style={{
+              height: '32px',
+              padding: '0 9px',
+              borderRadius: '8px',
+              background: cameraMode === 'overview' ? '#0284c7' : 'rgba(51, 65, 85, 0.72)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '4px',
+              fontSize: '12px',
+              fontWeight: 700,
+            }}
+          >
+            <Eye size={14} />
+            <span>{cameraMode === 'overview' ? '추적' : '전체맵'}</span>
+          </button>
+
+          <button
+            onClick={() => {
+              sound.playClick();
+              setCameraMode('follow');
+              setSnapToken((n) => n + 1);
+            }}
+            aria-label="내 탱크로"
+            style={{
+              width: '32px',
+              height: '32px',
+              minWidth: '32px',
+              minHeight: '32px',
+              borderRadius: '8px',
+              background: 'rgba(51, 65, 85, 0.72)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <Crosshair size={16} />
+          </button>
+
+          <button
+            onClick={() => setSoundOn(sound.toggle())}
+            aria-label="소리 전환"
+            style={{
+              width: '32px',
+              height: '32px',
+              minWidth: '32px',
+              minHeight: '32px',
+              borderRadius: '8px',
+              background: 'rgba(51, 65, 85, 0.72)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            {soundOn ? <Volume2 size={16} /> : <VolumeX size={16} color="#94a3b8" />}
+          </button>
+        </div>
+      </div>
+
+      {/* Turn Status Banner when waiting for AI or another Human */}
+      {snapshot.phase === 'aiming' && !canControlActive && !pendingResolution && activeTank && (
+        <div
+          style={{
+            position: 'absolute',
+            top: isLandscape ? '56px' : '92px',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            background: 'rgba(9, 15, 29, 0.72)',
+            backdropFilter: 'blur(6px)',
+            WebkitBackdropFilter: 'blur(6px)',
+            border: `1.5px solid ${activeTank.color}`,
+            borderRadius: '999px',
+            padding: '4px 14px',
+            fontSize: '12px',
+            fontWeight: 700,
+            color: '#f8fafc',
+            pointerEvents: 'none',
+            whiteSpace: 'nowrap',
+            zIndex: 15,
+          }}
+        >
+          {activeTank.kind === 'ai'
+            ? `[AI] ${activeTank.name} 조준 계산 중...`
+            : `${activeTank.name}의 턴을 기다리는 중...`}
+        </div>
+      )}
+
+      {/* Active Item Pill */}
+      {activeTank?.activeItem && (
+        <div
+          style={{
+            position: 'absolute',
+            top: isLandscape ? '56px' : '92px',
+            right: 'max(env(safe-area-inset-right, 0px), 10px)',
+            background: 'rgba(234, 179, 8, 0.92)',
+            color: '#0f172a',
+            borderRadius: '999px',
+            padding: '4px 12px',
+            fontSize: '12px',
+            fontWeight: 900,
+            pointerEvents: 'none',
+            zIndex: 15,
+          }}
+        >
+          아이템 적용: {ITEMS[activeTank.activeItem].name}
+        </div>
+      )}
+
+      {/* Embedded Translucent Bottom Fortress Control Deck (Pinned at Bottom Safe Area) */}
+      <div
+        style={{
+          position: 'absolute',
+          left: 'max(env(safe-area-inset-left, 0px), 8px)',
+          right: 'max(env(safe-area-inset-right, 0px), 8px)',
+          bottom: 'max(env(safe-area-inset-bottom, 0px), 8px)',
+          zIndex: 20,
+          background: 'rgba(9, 15, 29, 0.62)',
+          backdropFilter: 'blur(8px)',
+          WebkitBackdropFilter: 'blur(8px)',
+          border: '1px solid rgba(255, 255, 255, 0.2)',
+          borderRadius: '14px',
           padding: isLandscape ? '6px 8px' : '8px 10px',
           display: 'flex',
           flexDirection: isLandscape ? 'row' : 'column',
           alignItems: 'center',
           justifyContent: 'space-between',
           gap: isLandscape ? '6px' : '8px',
-          opacity: canControlActive ? 1 : 0.58,
-          zIndex: 10,
+          opacity: canControlActive ? 1 : 0.72,
+          boxShadow: '0 8px 28px rgba(0, 0, 0, 0.45)',
         }}
       >
         {/* Left: Move + Angle + Stats */}
@@ -935,7 +998,7 @@ export function BattleScreen({
                   >
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                       <img
-                        src={`/assets/tanks/${c.tankId}_full.png`}
+                        src={`/assets/tanks/${c.tankId}_quarter.png`}
                         alt={c.tankId}
                         style={{ width: '36px', height: '28px', minWidth: '36px', objectFit: 'contain' }}
                       />

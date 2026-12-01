@@ -88,13 +88,13 @@ describe('PC Multiplayer WebSocket Server (Human vs Human vs AI, up to 8 slots)'
     c2.send({ type: 'hello', playerName: 'PhoneTwo' });
     const w2 = await c2.nextOfType('welcome');
 
-    c1.send({ type: 'create_room', roomName: '8인 전장', mapId: 'sky_citadel', teamMode: 'teams2', tankId: 'ion' });
+    c1.send({ type: 'create_room', roomName: '8인 전장', mapId: 'sky_citadel', teamMode: 'teams2', tankId: 'gauss' });
     const joined1 = await c1.nextOfType('room_joined');
     expect(joined1.state.slots[0].kind).toBe('human');
     expect(joined1.state.slots[1].kind).toBe('ai');
 
     // Join second human into room
-    c2.send({ type: 'join_room', roomId: joined1.roomId, tankId: 'carrot' });
+    c2.send({ type: 'join_room', roomId: joined1.roomId, tankId: 'venom' });
     const joined2 = await c2.nextOfType('room_joined');
     expect(joined2.mySlotIndex).toBe(2);
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { computeAiTurnPlan } from '../src/engine/ai.js';
 import { FortressMatch } from '../src/engine/gameEngine.js';
 import { simulateProjectileFlight } from '../src/engine/physics.js';
-import { SLOT_COLORS, TANK_LIST } from '../src/engine/tanks.js';
+import { SLOT_COLORS, TANK_LIST, TANKS } from '../src/engine/tanks.js';
 import { TerrainMask } from '../src/engine/terrain.js';
 import type { CombatantConfig, MapId } from '../src/engine/types.js';
 
@@ -206,5 +206,21 @@ describe('FortressMatch Combat, Weapons & Items', () => {
     expect(match.phase).toBe('gameover');
     expect(match.winnerLabel).toBeTruthy();
     expect(simulateProjectileFlight).toBeTypeOf('function');
+  });
+
+  it('registers all 12 custom tanks including 스펙터 and distinct specials', () => {
+    expect(TANK_LIST).toHaveLength(12);
+    expect(TANKS.spectre.name).toBe('스펙터');
+    expect(TANKS.cyclone.weapons[1].projectileCount).toBe(5);
+    expect(TANKS.cyclone.weapons[1].special).toBe('gatling_rain');
+    expect(TANKS.bolt.weapons[1].special).toBe('emp_chain');
+    expect(TANKS.phoenix.weapons[1].special).toBe('napalm');
+    expect(TANKS.hammer.weapons[1].special).toBe('seismic');
+    expect(TANKS.hammer.weapons[1].explosionRadius).toBeGreaterThanOrEqual(70);
+    for (const tank of TANK_LIST) {
+      expect(tank.weapons).toHaveLength(2);
+      expect(tank.weapons[0].projectileVisual).toBeTruthy();
+      expect(tank.weapons[1].projectileVisual).toBeTruthy();
+    }
   });
 });

@@ -16,37 +16,37 @@ const DEFAULT_SLOTS: CombatantConfig[] = [
     name: '나 (1P)',
     kind: 'human',
     aiDifficulty: 'normal',
-    tankId: 'cannon',
+    tankId: 'titan',
     team: 0,
     color: TEAM_COLORS[0],
   },
   {
     slotIndex: 1,
     id: 'local_1',
-    name: 'AI 알파',
+    name: 'AI 베놈',
     kind: 'ai',
     aiDifficulty: 'normal',
-    tankId: 'carrot',
+    tankId: 'venom',
     team: 1,
     color: TEAM_COLORS[1],
   },
   {
     slotIndex: 2,
     id: 'local_2',
-    name: 'AI 브라보',
+    name: 'AI 스펙터',
     kind: 'ai',
     aiDifficulty: 'normal',
-    tankId: 'duke',
+    tankId: 'spectre',
     team: 0,
     color: TEAM_COLORS[0],
   },
   {
     slotIndex: 3,
     id: 'local_3',
-    name: 'AI 찰리',
+    name: 'AI 가우스',
     kind: 'ai',
     aiDifficulty: 'normal',
-    tankId: 'ion',
+    tankId: 'gauss',
     team: 1,
     color: TEAM_COLORS[1],
   },
@@ -299,7 +299,7 @@ export function SkirmishModal({ onClose, onStart }: SkirmishModalProps) {
                     }}
                   >
                     <img
-                      src={`/assets/tanks/${s.tankId}_full.png`}
+                      src={`/assets/tanks/${s.tankId}_quarter.png`}
                       alt={tankDef.name}
                       style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}
                     />

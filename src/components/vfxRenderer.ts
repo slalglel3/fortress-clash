@@ -1,0 +1,571 @@
+import type { ProjectileImpact, ProjectileSeed } from '../engine/types';
+
+export interface VfxParticle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  color: string;
+  alpha: number;
+  life: number;
+  maxLife: number;
+  gravity: number;
+  kind?: 'spark' | 'smoke' | 'debris' | 'ember' | 'acid';
+}
+
+export interface VfxFireball {
+  x: number;
+  y: number;
+  radius: number;
+  maxRadius: number;
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
+export interface VfxShockwave {
+  x: number;
+  y: number;
+  radius: number;
+  maxRadius: number;
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
+export interface VfxBeam {
+  x: number;
+  y: number;
+  width: number;
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
+export interface VfxLightningArc {
+  points: Array<{ x: number; y: number }>;
+  color: string;
+  width: number;
+  life: number;
+  maxLife: number;
+}
+
+export interface VfxWorldBuffers {
+  particles: VfxParticle[];
+  fireballs: VfxFireball[];
+  shockwaves: VfxShockwave[];
+  beams: VfxBeam[];
+  lightningArcs: VfxLightningArc[];
+}
+
+export function drawCustomProjectile(
+  ctx: CanvasRenderingContext2D,
+  seed: ProjectileSeed,
+  angleRad: number,
+  nowMs: number,
+): void {
+  const v = seed.projectileVisual;
+  const pulse = 0.85 + Math.sin(nowMs * 0.025) * 0.15;
+
+  ctx.save();
+  ctx.rotate(angleRad);
+
+  if (v === 'teleport') {
+    ctx.fillStyle = '#38bdf8';
+    ctx.shadowColor = '#7dd3fc';
+    ctx.shadowBlur = 12;
+    ctx.beginPath();
+    ctx.arc(0, 0, 7 * pulse, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  switch (v) {
+    case 'venom_acid':
+    case 'gecko_acid': {
+      // Glowing toxic green rocket / acid pod
+      ctx.shadowColor = '#84cc16';
+      ctx.shadowBlur = 10;
+      ctx.fillStyle = '#1a2e05';
+      ctx.beginPath();
+      ctx.moveTo(12, 0);
+      ctx.lineTo(-8, -5.5);
+      ctx.lineTo(-6, 0);
+      ctx.lineTo(-8, 5.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#84cc16';
+      ctx.beginPath();
+      ctx.ellipse(2, 0, 7.5, 4, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ecfccb';
+      ctx.beginPath();
+      ctx.arc(4, -1, 2, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+
+    case 'bolt_arc':
+    case 'bolt_emp': {
+      // High-voltage Tesla sphere with crackling aura
+      const r = v === 'bolt_emp' ? 9.5 : 7.5;
+      ctx.shadowColor = '#38bdf8';
+      ctx.shadowBlur = 14;
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.55 * pulse, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = v === 'bolt_emp' ? '#fde047' : '#38bdf8';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = (Math.PI * 2 * i) / 6 + nowMs * 0.015;
+        const rx = Math.cos(a) * r * 1.15;
+        const ry = Math.sin(a) * r * 1.15;
+        if (i === 0) ctx.moveTo(rx, ry);
+        else ctx.lineTo(rx, ry);
+      }
+      ctx.closePath();
+      ctx.stroke();
+      break;
+    }
+
+    case 'phoenix_fire':
+    case 'phoenix_napalm': {
+      // Roaring flame comet warhead
+      const scale = v === 'phoenix_napalm' ? 1.25 : 1.0;
+      ctx.scale(scale, scale);
+      ctx.shadowColor = '#f97316';
+      ctx.shadowBlur = 14;
+      ctx.fillStyle = '#ef4444';
+      ctx.beginPath();
+      ctx.moveTo(11, 0);
+      ctx.quadraticCurveTo(0, -8, -14, -3);
+      ctx.lineTo(-9, 0);
+      ctx.lineTo(-14, 3);
+      ctx.quadraticCurveTo(0, 8, 11, 0);
+      ctx.fill();
+      ctx.fillStyle = '#fde047';
+      ctx.beginPath();
+      ctx.arc(3, 0, 4.5 * pulse, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+
+    case 'gauss_plasma':
+    case 'gauss_vortex': {
+      // Purple-cyan hyper-velocity rail slug with glowing plasma rings
+      ctx.shadowColor = '#a855f7';
+      ctx.shadowBlur = 14;
+      ctx.strokeStyle = '#67e8f9';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(-2, 0, 3, 7.5, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = v === 'gauss_vortex' ? '#c084fc' : '#38bdf8';
+      ctx.beginPath();
+      ctx.moveTo(14, 0);
+      ctx.lineTo(-9, -4.2);
+      ctx.lineTo(-9, 4.2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(6, 0, 2.3, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+
+    case 'spectre_stealth':
+    case 'spectre_homing': {
+      // Angular stealth rail dart with emerald visor glow
+      ctx.shadowColor = '#34d399';
+      ctx.shadowBlur = 10;
+      ctx.fillStyle = '#1e293b';
+      ctx.strokeStyle = '#34d399';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(13, 0);
+      ctx.lineTo(-10, -5);
+      ctx.lineTo(-6, 0);
+      ctx.lineTo(-10, 5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#6ee7b7';
+      ctx.fillRect(-3, -1.5, 7, 3);
+      break;
+    }
+
+    case 'cyclone_bullet':
+    case 'cyclone_storm': {
+      // High-velocity golden tracer bullet / spinning storm slug
+      ctx.shadowColor = '#facc15';
+      ctx.shadowBlur = 8;
+      ctx.fillStyle = v === 'cyclone_storm' ? '#e2e8f0' : '#facc15';
+      ctx.fillRect(-8, -2.5, 16, 5);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(2, -1.5, 7, 3);
+      break;
+    }
+
+    case 'stinger_rocket':
+    case 'stinger_homing': {
+      // Desert/crimson finned missile
+      ctx.shadowColor = '#fb923c';
+      ctx.shadowBlur = 8;
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(-7, -2.8, 12, 5.6);
+      ctx.fillStyle = '#ef4444';
+      ctx.beginPath();
+      ctx.moveTo(11, 0);
+      ctx.lineTo(4, -3.5);
+      ctx.lineTo(4, 3.5);
+      ctx.closePath();
+      ctx.fill();
+      // Tail fins
+      ctx.fillStyle = '#b91c1c';
+      ctx.fillRect(-10, -5, 4, 2.5);
+      ctx.fillRect(-10, 2.5, 4, 2.5);
+      break;
+    }
+
+    case 'aquila_beacon': {
+      // Pulsing golden satellite lock-on beacon
+      ctx.shadowColor = '#fde047';
+      ctx.shadowBlur = 12;
+      ctx.fillStyle = '#f59e0b';
+      ctx.beginPath();
+      ctx.arc(0, 0, 6.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#fef08a';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 10 * pulse, 0, Math.PI * 2);
+      ctx.stroke();
+      break;
+    }
+
+    case 'hammer_siege':
+    case 'hammer_quake':
+    case 'titan_ap':
+    case 'titan_heavy': {
+      // Massive heavy artillery siege round with bright shock cap
+      const big = v === 'hammer_quake' || v === 'titan_ap' ? 1.2 : 1.0;
+      ctx.scale(big, big);
+      ctx.shadowColor = seed.color;
+      ctx.shadowBlur = 10;
+      ctx.fillStyle = '#1e293b';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 9.5, 5.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = seed.color;
+      ctx.beginPath();
+      ctx.arc(4, 0, 4, -Math.PI * 0.5, Math.PI * 0.5);
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      break;
+    }
+
+    default: {
+      // grizzly_he / grizzly_cluster / aquila_shell / gecko_mortar
+      ctx.shadowColor = seed.color;
+      ctx.shadowBlur = 8;
+      ctx.fillStyle = seed.color;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 8, 4.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.arc(3, -1, 2.4, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+  }
+
+  ctx.restore();
+}
+
+export function spawnFlightTrailParticle(
+  particles: VfxParticle[],
+  seed: ProjectileSeed,
+  px: number,
+  py: number,
+): void {
+  const v = seed.projectileVisual;
+  if (Math.random() > 0.86) return;
+
+  if (v === 'phoenix_fire' || v === 'phoenix_napalm' || v === 'grizzly_he') {
+    particles.push({
+      x: px + (Math.random() - 0.5) * 6,
+      y: py + (Math.random() - 0.5) * 6,
+      vx: (Math.random() - 0.5) * 28,
+      vy: -12 - Math.random() * 25,
+      radius: 4 + Math.random() * 4.5,
+      color: Math.random() < 0.5 ? '#fde047' : '#f97316',
+      alpha: 0.9,
+      life: 0.36,
+      maxLife: 0.36,
+      gravity: -25,
+      kind: 'ember',
+    });
+    return;
+  }
+
+  if (v === 'bolt_arc' || v === 'bolt_emp' || v === 'gauss_plasma' || v === 'gauss_vortex') {
+    particles.push({
+      x: px + (Math.random() - 0.5) * 9,
+      y: py + (Math.random() - 0.5) * 9,
+      vx: (Math.random() - 0.5) * 52,
+      vy: (Math.random() - 0.5) * 52,
+      radius: 2.2 + Math.random() * 2.4,
+      color: v.startsWith('gauss') ? (Math.random() < 0.5 ? '#c084fc' : '#67e8f9') : '#67e8f9',
+      alpha: 0.95,
+      life: 0.28,
+      maxLife: 0.28,
+      gravity: 0,
+      kind: 'spark',
+    });
+    return;
+  }
+
+  particles.push({
+    x: px,
+    y: py,
+    vx: (Math.random() - 0.5) * 20,
+    vy: (Math.random() - 0.5) * 20,
+    radius: v === 'hammer_quake' ? 5.5 : 3.2 + Math.random() * 2.6,
+    color: seed.trailColor,
+    alpha: 0.85,
+    life: 0.38,
+    maxLife: 0.38,
+    gravity: -14,
+    kind: 'smoke',
+  });
+}
+
+function buildJaggedBolt(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  segments = 6,
+  jitter = 18,
+): Array<{ x: number; y: number }> {
+  const pts: Array<{ x: number; y: number }> = [{ x: x1, y: y1 }];
+  for (let i = 1; i < segments; i++) {
+    const t = i / segments;
+    pts.push({
+      x: x1 + (x2 - x1) * t + (Math.random() - 0.5) * jitter,
+      y: y1 + (y2 - y1) * t + (Math.random() - 0.5) * jitter,
+    });
+  }
+  pts.push({ x: x2, y: y2 });
+  return pts;
+}
+
+export function spawnSignatureExplosion(
+  buf: VfxWorldBuffers,
+  imp: ProjectileImpact,
+  seed: ProjectileSeed,
+): void {
+  const blastR = Math.max(24, seed.explosionRadius || 30);
+  const v = seed.projectileVisual;
+
+  // Orbital vertical beam for Aquila beacon & orbital strike
+  if (seed.special === 'orbital' || v === 'aquila_beacon') {
+    buf.beams.push({
+      x: imp.x,
+      y: imp.y,
+      width: blastR * 1.45,
+      color: '#fde047',
+      life: 0.9,
+      maxLife: 0.9,
+    });
+  }
+
+  // Signature primary fireball color
+  const fireballColor =
+    v === 'venom_acid' || v === 'gecko_acid'
+      ? '#84cc16'
+      : v === 'bolt_arc' || v === 'bolt_emp'
+        ? '#38bdf8'
+        : v === 'gauss_plasma' || v === 'gauss_vortex'
+          ? '#a855f7'
+          : v === 'spectre_stealth' || v === 'spectre_homing'
+            ? '#10b981'
+            : v === 'hammer_siege' || v === 'hammer_quake' || v === 'titan_ap'
+              ? '#38bdf8'
+              : '#f97316';
+
+  buf.fireballs.push({
+    x: imp.x,
+    y: imp.y,
+    radius: 12,
+    maxRadius: blastR * (v === 'hammer_quake' ? 1.7 : 1.45),
+    color: fireballColor,
+    life: 0.5,
+    maxLife: 0.5,
+  });
+
+  // Double/triple concentric shockwaves
+  buf.shockwaves.push({
+    x: imp.x,
+    y: imp.y,
+    radius: 8,
+    maxRadius: blastR * 1.75,
+    color: v.startsWith('venom') || v.startsWith('gecko') ? '#bef264' : '#fef08a',
+    life: 0.36,
+    maxLife: 0.36,
+  });
+  buf.shockwaves.push({
+    x: imp.x,
+    y: imp.y,
+    radius: 14,
+    maxRadius: blastR * (v === 'hammer_quake' ? 2.85 : 2.25),
+    color: seed.color,
+    life: 0.65,
+    maxLife: 0.65,
+  });
+
+  // Signature lightning bolts for Bolt / Gauss
+  if (v === 'bolt_arc' || v === 'bolt_emp' || v === 'gauss_vortex') {
+    const boltCount = v === 'bolt_emp' ? 7 : 5;
+    for (let i = 0; i < boltCount; i++) {
+      const ang = (Math.PI * 2 * i) / boltCount + (Math.random() - 0.5) * 0.4;
+      const reach = blastR * (1.5 + Math.random() * 0.9);
+      buf.lightningArcs.push({
+        points: buildJaggedBolt(
+          imp.x,
+          imp.y,
+          imp.x + Math.cos(ang) * reach,
+          imp.y + Math.sin(ang) * reach,
+          6,
+          20,
+        ),
+        color: i % 2 === 0 ? '#67e8f9' : v === 'gauss_vortex' ? '#e879f9' : '#fde047',
+        width: v === 'bolt_emp' ? 3.5 : 2.5,
+        life: 0.45 + Math.random() * 0.18,
+        maxLife: 0.63,
+      });
+    }
+    if (v === 'bolt_emp') {
+      // Sky-to-impact thunderbolt!
+      buf.lightningArcs.push({
+        points: buildJaggedBolt(imp.x + (Math.random() - 0.5) * 40, Math.max(0, imp.y - 260), imp.x, imp.y, 9, 26),
+        color: '#ffffff',
+        width: 4.5,
+        life: 0.52,
+        maxLife: 0.52,
+      });
+    }
+  }
+
+  // Seismic triple ground-shatter shock ring for Hammer quake & Titan AP
+  if (v === 'hammer_quake' || v === 'titan_ap') {
+    buf.shockwaves.push({
+      x: imp.x,
+      y: imp.y,
+      radius: 18,
+      maxRadius: blastR * 3.1,
+      color: '#bae6fd',
+      life: 0.8,
+      maxLife: 0.8,
+    });
+  }
+
+  // Sparks, debris, fire pillars & toxic splatter
+  const sparkCount = v === 'cyclone_bullet' ? 20 : v === 'hammer_quake' ? 46 : 34;
+  for (let i = 0; i < sparkCount; i++) {
+    const ang = (Math.PI * 2 * i) / sparkCount + (Math.random() - 0.5) * 0.35;
+    const spd =
+      v === 'phoenix_napalm' && i % 2 === 0
+        ? 60 + Math.random() * 140
+        : 90 + Math.random() * (v === 'hammer_quake' ? 340 : 265);
+    const isDebris = i % 4 === 0 && v !== 'bolt_emp';
+    const isRisingFire = (v === 'phoenix_fire' || v === 'phoenix_napalm') && i % 3 === 0;
+    const isAcidDrop = (v === 'venom_acid' || v === 'gecko_acid') && i % 2 === 0;
+
+    buf.particles.push({
+      x: imp.x,
+      y: imp.y,
+      vx: Math.cos(ang) * spd * (isRisingFire ? 0.55 : 1),
+      vy: isRisingFire ? -150 - Math.random() * 170 : Math.sin(ang) * spd - 95,
+      radius: isDebris ? 4.5 + Math.random() * 4.5 : 3 + Math.random() * 6,
+      color: isDebris
+        ? '#44403c'
+        : isAcidDrop
+          ? i % 4 === 0
+            ? '#bef264'
+            : '#22c55e'
+          : i % 3 === 0
+            ? '#fef08a'
+            : seed.color,
+      alpha: 1,
+      life: 0.65 + Math.random() * 0.45,
+      maxLife: 1.1,
+      gravity: isDebris ? 460 : isRisingFire ? -40 : 280,
+      kind: isDebris ? 'debris' : isAcidDrop ? 'acid' : isRisingFire ? 'ember' : 'spark',
+    });
+  }
+
+  // Billowing smoke plume
+  const smokeCount = v === 'cyclone_bullet' ? 7 : 14;
+  for (let i = 0; i < smokeCount; i++) {
+    const ang = Math.random() * Math.PI * 2;
+    const dist = Math.random() * blastR * 0.5;
+    buf.particles.push({
+      x: imp.x + Math.cos(ang) * dist,
+      y: imp.y + Math.sin(ang) * dist * 0.6,
+      vx: (Math.random() - 0.5) * 45,
+      vy: -45 - Math.random() * 65,
+      radius: 12 + Math.random() * 14,
+      color:
+        v === 'venom_acid' || v === 'gecko_acid'
+          ? '#15803d'
+          : v === 'phoenix_napalm'
+            ? '#7c2d12'
+            : i % 2 === 0
+              ? '#334155'
+              : '#475569',
+      alpha: 0.68,
+      life: 0.95 + Math.random() * 0.55,
+      maxLife: 1.5,
+      gravity: -22,
+      kind: 'smoke',
+    });
+  }
+}
+
+export function drawLightningArcs(ctx: CanvasRenderingContext2D, arcs: VfxLightningArc[]): void {
+  for (const arc of arcs) {
+    if (arc.points.length < 2) continue;
+    const a = Math.max(0, arc.life / arc.maxLife);
+    ctx.save();
+    ctx.globalAlpha = a;
+    ctx.strokeStyle = arc.color;
+    ctx.shadowColor = arc.color;
+    ctx.shadowBlur = 14;
+    ctx.lineWidth = arc.width;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(arc.points[0].x, arc.points[0].y);
+    for (let i = 1; i < arc.points.length; i++) {
+      ctx.lineTo(arc.points[i].x, arc.points[i].y);
+    }
+    ctx.stroke();
+
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = Math.max(1, arc.width * 0.42);
+    ctx.stroke();
+    ctx.restore();
+  }
+}

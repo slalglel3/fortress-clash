@@ -300,7 +300,7 @@ export class RoomManager {
       kind: 'human',
       playerId: client.id,
       name: client.name,
-      tankId: msg.tankId ?? 'cannon',
+      tankId: msg.tankId ?? 'titan',
       team: 0,
       aiDifficulty: 'normal',
       ready: true,
@@ -311,8 +311,8 @@ export class RoomManager {
     slots[1] = {
       slotIndex: 1,
       kind: 'ai',
-      name: 'AI 알파',
-      tankId: 'carrot',
+      name: 'AI 베놈',
+      tankId: 'venom',
       team: 1,
       aiDifficulty: 'normal',
       ready: true,
@@ -739,7 +739,7 @@ export class RoomManager {
       const total = seed.launchDelaySec + (lastPoint ? lastPoint.t : 1.0);
       if (total > maxEndSec) maxEndSec = total;
     }
-    return Math.min(8000, Math.max(1000, Math.round((maxEndSec + 0.95) * 1000)));
+    return Math.min(9500, Math.max(1900, Math.round((maxEndSec + 1.85) * 1000)));
   }
 
   private afterTurnResolution(room: InternalRoom, resolution: TurnResolution): void {

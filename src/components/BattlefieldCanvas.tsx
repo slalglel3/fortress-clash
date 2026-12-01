@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { getProjectilePropKey, type LoadedAssets } from '../assets/assetLoader';
+import { type LoadedAssets } from '../assets/assetLoader';
 import { TANK_SPRITE_METRICS } from '../assets/tankSpriteManifest';
 import { getMuzzleWorldPosition, simulateProjectileFlight } from '../engine/physics';
 import { MAPS, TANKS } from '../engine/tanks';
@@ -17,6 +17,17 @@ import type {
   WeaponSlot,
 } from '../engine/types';
 import { sound } from '../audio/soundSynth';
+import {
+  drawCustomProjectile,
+  drawLightningArcs,
+  spawnFlightTrailParticle,
+  spawnSignatureExplosion,
+  type VfxBeam,
+  type VfxFireball,
+  type VfxLightningArc,
+  type VfxParticle,
+  type VfxShockwave,
+} from './vfxRenderer';
 
 interface ActiveAnimProjectile {
   seed: ProjectileSeed;
@@ -25,37 +36,10 @@ interface ActiveAnimProjectile {
   impacted: boolean;
 }
 
-interface Particle {
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  radius: number;
-  color: string;
-  alpha: number;
-  life: number;
-  maxLife: number;
-  gravity: number;
-}
-
-interface Shockwave {
-  x: number;
-  y: number;
-  radius: number;
-  maxRadius: number;
-  color: string;
-  life: number;
-  maxLife: number;
-}
-
-interface BeamEffect {
-  x: number;
-  y: number;
-  width: number;
-  color: string;
-  life: number;
-  maxLife: number;
-}
+type Particle = VfxParticle;
+type FireballFlash = VfxFireball;
+type Shockwave = VfxShockwave;
+type BeamEffect = VfxBeam;
 
 interface FloatingText {
   x: number;
@@ -239,11 +223,17 @@ export function BattlefieldCanvas({
     visualHazards: HazardZone[];
     animResolutionId: string | null;
     animTimeSec: number;
+    animShooterSlotIndex: number | null;
     animProjectiles: ActiveAnimProjectile[];
     particles: Particle[];
+    fireballs: FireballFlash[];
     shockwaves: Shockwave[];
     beams: BeamEffect[];
+    lightningArcs: VfxLightningArc[];
     floatingTexts: FloatingText[];
+    hitFlashes: Map<number, number>;
+    impactFocus: { x: number; y: number; untilMs: number } | null;
+    hitstopUntilMs: number;
     shakeTrauma: number;
     camX: number;
     camY: number;
@@ -259,11 +249,17 @@ export function BattlefieldCanvas({
     visualHazards: [],
     animResolutionId: null,
     animTimeSec: 0,
+    animShooterSlotIndex: null,
     animProjectiles: [],
     particles: [],
+    fireballs: [],
     shockwaves: [],
     beams: [],
+    lightningArcs: [],
     floatingTexts: [],
+    hitFlashes: new Map(),
+    impactFocus: null,
+    hitstopUntilMs: 0,
     shakeTrauma: 0,
     camX: 1100,
     camY: 560,
@@ -291,15 +287,21 @@ export function BattlefieldCanvas({
       w.visualCombatants = snapshot.combatants.map((c) => ({ ...c }));
       w.visualHazards = snapshot.hazards.map((h) => ({ ...h }));
       w.animResolutionId = null;
+      w.animShooterSlotIndex = null;
       w.animProjectiles = [];
       w.particles = [];
+      w.fireballs = [];
       w.shockwaves = [];
       w.beams = [];
+      w.lightningArcs = [];
       w.floatingTexts = [];
+      w.hitFlashes.clear();
+      w.impactFocus = null;
+      w.hitstopUntilMs = 0;
       const active = snapshot.combatants.find((c) => c.slotIndex === snapshot.activeSlotIndex);
       if (active) {
         w.camX = active.x;
-        w.camY = active.y - 80;
+        w.camY = active.y - 35;
       }
       return;
     }
@@ -330,7 +332,9 @@ export function BattlefieldCanvas({
     if (w.animResolutionId === resKey) return;
 
     w.animResolutionId = resKey;
+    w.animShooterSlotIndex = pendingResolution.shooterSlotIndex;
     w.animTimeSec = 0;
+    w.impactFocus = null;
 
     if (pendingResolution.projectiles.length === 0) {
       w.animProjectiles = [];
@@ -390,9 +394,16 @@ export function BattlefieldCanvas({
     w.animProjectiles = animList;
     w.manualPanUntilMs = 0;
 
-    // Launch muzzle sound + puff for first burst immediately
-    const tankId = pendingResolution.projectiles[0].tankId;
-    sound.playFire(tankId === 'ion' ? 'laser' : tankId === 'carrot' || tankId === 'missile' ? 'rocket' : 'cannon');
+    // Launch muzzle sound + signature puff for first burst immediately
+    const firstProj = pendingResolution.projectiles[0];
+    const tankId = firstProj.tankId;
+    const soundStyle =
+      tankId === 'bolt' || tankId === 'gauss' || tankId === 'spectre'
+        ? 'laser'
+        : tankId === 'venom' || tankId === 'stinger' || tankId === 'gecko'
+          ? 'rocket'
+          : 'cannon';
+    sound.playFire(soundStyle);
     const shooter = w.visualCombatants.find((c) => c.slotIndex === pendingResolution.shooterSlotIndex);
     if (shooter) {
       const muzzle = getMuzzleWorldPosition({
@@ -400,20 +411,21 @@ export function BattlefieldCanvas({
         facing: pendingResolution.facing,
         aimAngleDeg: pendingResolution.angleDeg,
       });
-      for (let i = 0; i < 12; i++) {
-        const ang = muzzle.rad + (Math.random() - 0.5) * 0.85;
-        const spd = 70 + Math.random() * 140;
+      for (let i = 0; i < 14; i++) {
+        const ang = muzzle.rad + (Math.random() - 0.5) * 0.9;
+        const spd = 75 + Math.random() * 145;
         w.particles.push({
           x: muzzle.x,
           y: muzzle.y,
           vx: Math.cos(ang) * spd,
           vy: Math.sin(ang) * spd,
           radius: 4 + Math.random() * 6,
-          color: i % 2 === 0 ? '#fde047' : '#fb923c',
+          color: i % 2 === 0 ? '#fef08a' : firstProj.color,
           alpha: 1,
           life: 0.35 + Math.random() * 0.2,
           maxLife: 0.55,
           gravity: -20,
+          kind: 'spark',
         });
       }
     }
@@ -537,9 +549,27 @@ export function BattlefieldCanvas({
     let lastTs = performance.now();
     let completionScheduled = false;
 
-    const spawnExplosionVfx = (imp: ProjectileImpact, seed: ProjectileSeed) => {
+    const spawnExplosionVfx = (imp: ProjectileImpact, seed: ProjectileSeed, nowMs: number) => {
       const w = worldRef.current;
-      if (imp.outOfBounds) return;
+      if (imp.outOfBounds) {
+        w.impactFocus = {
+          x: Math.max(120, Math.min(2080, imp.x)),
+          y: Math.max(180, Math.min(920, imp.y)),
+          untilMs: nowMs + 850,
+        };
+        w.floatingTexts.push({
+          x: Math.max(120, Math.min(2080, imp.x)),
+          y: Math.max(140, Math.min(880, imp.y - 30)),
+          vy: -30,
+          text: '장외!',
+          color: '#94a3b8',
+          life: 1.0,
+          maxLife: 1.0,
+        });
+        return;
+      }
+
+      w.impactFocus = { x: imp.x, y: imp.y, untilMs: nowMs + 1500 };
 
       if (seed.isTeleport && imp.teleportedSlot) {
         const target = w.visualCombatants.find((c) => c.slotIndex === imp.teleportedSlot!.slotIndex);
@@ -551,8 +581,17 @@ export function BattlefieldCanvas({
           x: imp.x,
           y: imp.y,
           radius: 8,
-          maxRadius: 72,
+          maxRadius: 84,
           color: '#38bdf8',
+          life: 0.55,
+          maxLife: 0.55,
+        });
+        w.fireballs.push({
+          x: imp.x,
+          y: imp.y,
+          radius: 10,
+          maxRadius: 60,
+          color: '#7dd3fc',
           life: 0.45,
           maxLife: 0.45,
         });
@@ -562,15 +601,16 @@ export function BattlefieldCanvas({
           vy: -36,
           text: '텔레포트!',
           color: '#38bdf8',
-          life: 1.2,
-          maxLife: 1.2,
+          life: 1.4,
+          maxLife: 1.4,
         });
         sound.playTurnChime(true);
         return;
       }
 
-      sound.playExplosion(Math.max(0.7, seed.explosionRadius / 44));
-      w.shakeTrauma = Math.min(1, w.shakeTrauma + 0.45 + seed.explosionRadius / 120);
+      const blastR = Math.max(36, seed.explosionRadius);
+      sound.playExplosion(Math.max(0.8, blastR / 42));
+      w.shakeTrauma = Math.min(1, w.shakeTrauma + 0.58 + blastR / 95);
 
       if (w.terrainCanvas) {
         for (const c of imp.craters) {
@@ -578,59 +618,59 @@ export function BattlefieldCanvas({
         }
       }
 
-      if (seed.special === 'orbital') {
-        w.beams.push({
-          x: imp.x,
-          y: imp.y,
-          width: seed.explosionRadius * 1.15,
-          color: '#c084fc',
-          life: 0.65,
-          maxLife: 0.65,
-        });
-      }
+      // Trigger tank-signature fireball, shockwaves, lightning bolts, orbital beam, embers & acid splashes
+      spawnSignatureExplosion(w, imp, seed);
 
-      w.shockwaves.push({
-        x: imp.x,
-        y: imp.y,
-        radius: 10,
-        maxRadius: Math.max(40, seed.explosionRadius * 1.45),
-        color: seed.special === 'gravity' ? '#f43f5e' : seed.color,
-        life: 0.42,
-        maxLife: 0.42,
-      });
-
-      const count = 24;
-      for (let i = 0; i < count; i++) {
-        const ang = (Math.PI * 2 * i) / count + Math.random() * 0.35;
-        const spd = 60 + Math.random() * 210;
-        w.particles.push({
-          x: imp.x,
-          y: imp.y,
-          vx: Math.cos(ang) * spd,
-          vy: Math.sin(ang) * spd - 60,
-          radius: 3 + Math.random() * 6,
-          color: i % 3 === 0 ? '#fef08a' : i % 3 === 1 ? seed.color : '#ef4444',
-          alpha: 1,
-          life: 0.45 + Math.random() * 0.35,
-          maxLife: 0.8,
-          gravity: 340,
-        });
+      if (imp.damageEvents.length > 0) {
+        w.hitstopUntilMs = nowMs + 65;
       }
 
       for (const dmg of imp.damageEvents) {
+        w.hitFlashes.set(dmg.targetSlotIndex, nowMs + 480);
         const target = w.visualCombatants.find((c) => c.slotIndex === dmg.targetSlotIndex);
         if (target) {
           target.hp = Math.max(0, target.hp - dmg.damage);
-          if (target.hp <= 0) target.alive = false;
+          if (target.hp <= 0) {
+            target.alive = false;
+            // Secondary tank destruction explosion
+            w.fireballs.push({
+              x: target.x,
+              y: target.y - 16,
+              radius: 14,
+              maxRadius: 72,
+              color: '#ef4444',
+              life: 0.55,
+              maxLife: 0.55,
+            });
+            w.floatingTexts.push({
+              x: target.x,
+              y: target.y - 72,
+              vy: -56,
+              text: '격파!',
+              color: '#fb7185',
+              life: 1.6,
+              maxLife: 1.6,
+            });
+          } else if (dmg.delayPenalty && dmg.delayPenalty > 0) {
+            w.floatingTexts.push({
+              x: target.x,
+              y: target.y - 72,
+              vy: -42,
+              text: `EMP 지연 +${dmg.delayPenalty}`,
+              color: '#67e8f9',
+              life: 1.45,
+              maxLife: 1.45,
+            });
+          }
         }
         w.floatingTexts.push({
-          x: (target?.x ?? imp.x) + (Math.random() - 0.5) * 20,
-          y: (target?.y ?? imp.y) - 42,
-          vy: -48,
-          text: `-${dmg.damage}`,
-          color: '#fde047',
-          life: 1.3,
-          maxLife: 1.3,
+          x: (target?.x ?? imp.x) + (Math.random() - 0.5) * 18,
+          y: (target?.y ?? imp.y) - 46,
+          vy: -52,
+          text: dmg.damage >= 260 ? `치명타 -${dmg.damage}!` : `-${dmg.damage}`,
+          color: dmg.damage >= 260 ? '#ffedd5' : '#fde047',
+          life: 1.55,
+          maxLife: 1.55,
         });
       }
 
@@ -674,7 +714,9 @@ export function BattlefieldCanvas({
       let focusY: number | null = null;
 
       if (w.animResolutionId && w.animProjectiles.length > 0) {
-        w.animTimeSec += dt;
+        if (now >= w.hitstopUntilMs) {
+          w.animTimeSec += dt;
+        }
         let allImpacted = true;
 
         for (const ap of w.animProjectiles) {
@@ -687,7 +729,7 @@ export function BattlefieldCanvas({
           if (localT >= lastT) {
             if (!ap.impacted) {
               ap.impacted = true;
-              spawnExplosionVfx(ap.impact, ap.seed);
+              spawnExplosionVfx(ap.impact, ap.seed, now);
               focusX = ap.impact.x;
               focusY = ap.impact.y;
             }
@@ -702,51 +744,52 @@ export function BattlefieldCanvas({
             focusX = px;
             focusY = py;
 
-            if (Math.random() < 0.7) {
-              w.particles.push({
-                x: px,
-                y: py,
-                vx: (Math.random() - 0.5) * 18,
-                vy: (Math.random() - 0.5) * 18,
-                radius: 3.5 + Math.random() * 2.5,
-                color: ap.seed.trailColor,
-                alpha: 0.8,
-                life: 0.32,
-                maxLife: 0.32,
-                gravity: -15,
-              });
-            }
+            spawnFlightTrailParticle(w.particles, ap.seed, px, py);
           }
         }
 
         if (allImpacted && !completionScheduled) {
           completionScheduled = true;
-          // Sync bungee / final tank positions smoothly
-          for (const realC of snap.combatants) {
-            const vc = w.visualCombatants.find((v) => v.slotIndex === realC.slotIndex);
-            if (vc && vc.alive && !realC.alive && realC.deathReason === 'bungee') {
-              w.floatingTexts.push({
-                x: vc.x,
-                y: mapDef.height - 80,
-                vy: -50,
-                text: '번지 KO!',
-                color: '#fb7185',
-                life: 1.5,
-                maxLife: 1.5,
-              });
-            }
-          }
-          w.visualCombatants = snap.combatants.map((c) => ({ ...c }));
-          w.visualHazards = snap.hazards.map((h) => ({ ...h }));
+          // Hold dramatic impact view for 1.45s so player sees explosion, craters & damage before turn changes!
           window.setTimeout(() => {
+            for (const realC of stateRef.current.snapshot.combatants) {
+              const vc = w.visualCombatants.find((v) => v.slotIndex === realC.slotIndex);
+              if (vc && vc.alive && !realC.alive && realC.deathReason === 'bungee') {
+                w.floatingTexts.push({
+                  x: vc.x,
+                  y: mapDef.height - 80,
+                  vy: -50,
+                  text: '번지 KO!',
+                  color: '#fb7185',
+                  life: 1.5,
+                  maxLife: 1.5,
+                });
+              }
+            }
+            w.visualCombatants = stateRef.current.snapshot.combatants.map((c) => ({ ...c }));
+            w.visualHazards = stateRef.current.snapshot.hazards.map((h) => ({ ...h }));
             completionScheduled = false;
             w.animResolutionId = null;
+            w.animShooterSlotIndex = null;
             w.animProjectiles = [];
+            w.impactFocus = null;
             stateRef.current.onAnimationComplete();
-          }, 650);
+          }, 1450);
         }
       } else {
         completionScheduled = false;
+      }
+
+      // Update VFX particles, fireballs, shockwaves
+      for (let i = w.fireballs.length - 1; i >= 0; i--) {
+        const fb = w.fireballs[i];
+        fb.life -= dt;
+        if (fb.life <= 0) {
+          w.fireballs.splice(i, 1);
+          continue;
+        }
+        const prog = 1 - fb.life / fb.maxLife;
+        fb.radius = fb.maxRadius * Math.sin(prog * Math.PI * 0.5);
       }
 
       // Update VFX particles
@@ -779,6 +822,11 @@ export function BattlefieldCanvas({
         if (w.beams[i].life <= 0) w.beams.splice(i, 1);
       }
 
+      for (let i = w.lightningArcs.length - 1; i >= 0; i--) {
+        w.lightningArcs[i].life -= dt;
+        if (w.lightningArcs[i].life <= 0) w.lightningArcs.splice(i, 1);
+      }
+
       for (let i = w.floatingTexts.length - 1; i >= 0; i--) {
         const ft = w.floatingTexts[i];
         ft.life -= dt;
@@ -795,20 +843,23 @@ export function BattlefieldCanvas({
 
       w.shakeTrauma = Math.max(0, w.shakeTrauma - dt * 1.9);
 
-      // Camera target
+      // Camera target (hold on impactFocus during explosion showcase!)
       let targetCamX = w.camX;
       let targetCamY = w.camY;
       if (st.cameraMode === 'overview') {
         targetCamX = mapDef.width / 2;
-        targetCamY = mapDef.height / 2;
+        targetCamY = mapDef.height / 2 + 45;
       } else if (focusX !== null && focusY !== null) {
         targetCamX = focusX;
         targetCamY = Math.max(180, Math.min(820, focusY));
+      } else if (w.impactFocus && now < w.impactFocus.untilMs) {
+        targetCamX = w.impactFocus.x;
+        targetCamY = Math.max(180, Math.min(820, w.impactFocus.y + 20));
       } else if (now > w.manualPanUntilMs) {
         const active = w.visualCombatants.find((c) => c.slotIndex === snap.activeSlotIndex);
         if (active) {
           targetCamX = active.x;
-          targetCamY = Math.max(220, Math.min(780, active.y - 75));
+          targetCamY = Math.max(210, Math.min(820, active.y - 30));
         }
       }
 
@@ -885,14 +936,15 @@ export function BattlefieldCanvas({
       ctx.fillStyle = abyssGrad;
       ctx.fillRect(-100, mapDef.height - 65, mapDef.width + 200, 120);
 
-      // 5. Bio-Flame Hazard Zones
+      // 5. Bio-Acid & Napalm Hazard Zones
       for (const h of w.visualHazards) {
         ctx.save();
         const pulse = 0.72 + Math.sin(now * 0.008) * 0.18;
+        const [hr, hg, hb] = hexToRgb(h.color || '#22c55e');
         const hGrad = ctx.createRadialGradient(h.x, h.y, 4, h.x, h.y, h.radius);
-        hGrad.addColorStop(0, `rgba(74, 222, 128, ${0.42 * pulse})`);
-        hGrad.addColorStop(0.7, `rgba(22, 163, 74, ${0.24 * pulse})`);
-        hGrad.addColorStop(1, 'rgba(22, 163, 74, 0)');
+        hGrad.addColorStop(0, `rgba(${hr}, ${hg}, ${hb}, ${0.46 * pulse})`);
+        hGrad.addColorStop(0.7, `rgba(${hr}, ${hg}, ${hb}, ${0.22 * pulse})`);
+        hGrad.addColorStop(1, `rgba(${hr}, ${hg}, ${hb}, 0)`);
         ctx.fillStyle = hGrad;
         ctx.beginPath();
         ctx.arc(h.x, h.y, h.radius, 0, Math.PI * 2);
@@ -906,11 +958,17 @@ export function BattlefieldCanvas({
         const def = TANKS[c.tankId];
         const m = TANK_SPRITE_METRICS[c.tankId];
         const tankSprites = st.assets?.tanks[c.tankId];
-        const isActive = c.slotIndex === snap.activeSlotIndex && snap.phase !== 'gameover';
+        const isActive =
+          w.animResolutionId
+            ? c.slotIndex === w.animShooterSlotIndex
+            : c.slotIndex === snap.activeSlotIndex && snap.phase !== 'gameover';
         const isMe = c.slotIndex === st.mySlotIndex;
+        const flashUntil = w.hitFlashes.get(c.slotIndex) ?? 0;
+        const isHitFlashing = now < flashUntil;
+        const hitJitterX = isHitFlashing ? Math.sin(now * 0.09) * 4 : 0;
 
         ctx.save();
-        ctx.translate(c.x, c.y);
+        ctx.translate(c.x + hitJitterX, c.y);
 
         // Active tank pulsing spotlight ring
         if (isActive) {
@@ -931,38 +989,16 @@ export function BattlefieldCanvas({
         ctx.ellipse(0, 1, 28, 6, 0, 0, Math.PI * 2);
         ctx.fill();
 
-        // Slope tilt + facing mirror
+        // Slope tilt + facing mirror + firing recoil kick
         ctx.save();
+        const isShootingNow = w.animShooterSlotIndex === c.slotIndex && w.animTimeSec < 0.25;
+        const recoil = isShootingNow ? Math.max(0, 1 - w.animTimeSec / 0.25) * 6 : 0;
         ctx.rotate((c.slopeDeg * 0.55 * Math.PI) / 180);
         ctx.scale(c.facing, 1);
 
-        if (tankSprites && tankSprites.hull.complete && tankSprites.barrel.complete) {
-          const drawScale = 76 / m.origW;
-          const ox = -m.origW * 0.5 * drawScale;
-          const oy = -m.origH * drawScale;
-
-          // Hull
-          ctx.drawImage(
-            tankSprites.hull,
-            ox + m.hullOffsetX * drawScale,
-            oy + m.hullOffsetY * drawScale,
-            m.hullW * drawScale,
-            m.hullH * drawScale,
-          );
-
-          // Articulated Barrel rotated around turret mantle pivot
-          ctx.save();
-          ctx.translate(ox + m.pivotX * drawScale, oy + m.pivotY * drawScale);
-          const rotRad = -((c.aimAngleDeg - m.nativeAngleDeg) * Math.PI) / 180;
-          ctx.rotate(rotRad);
-          ctx.drawImage(
-            tankSprites.barrel,
-            (m.barrelOffsetX - m.pivotX) * drawScale,
-            (m.barrelOffsetY - m.pivotY) * drawScale,
-            m.barrelW * drawScale,
-            m.barrelH * drawScale,
-          );
-          ctx.restore();
+        const sideImg = tankSprites?.side;
+        if (sideImg && sideImg.complete && sideImg.naturalWidth > 0) {
+          ctx.drawImage(sideImg, -m.drawW / 2 - recoil, -m.drawH + 2, m.drawW, m.drawH);
         } else {
           // Vector fallback while images load
           ctx.fillStyle = def.accentColor;
@@ -972,6 +1008,16 @@ export function BattlefieldCanvas({
           ctx.strokeRect(-26, -24, 52, 22);
         }
         ctx.restore();
+
+        // Tank hit flash highlight aura
+        if (isHitFlashing) {
+          ctx.save();
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+          ctx.beginPath();
+          ctx.arc(0, -22, 34, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
 
         // Aim protractor arc on active tank
         if (isActive && !w.animResolutionId) {
@@ -1062,34 +1108,42 @@ export function BattlefieldCanvas({
 
           ctx.save();
           ctx.translate(px, py);
-          ctx.rotate(angle);
-          const propKey = ap.seed.isTeleport ? 'item_teleport' : getProjectilePropKey(ap.seed.tankId);
-          const propImg = st.assets?.props[propKey];
-          if (propImg && propImg.complete && propImg.naturalWidth > 0) {
-            const size = 22;
-            const aspect = propImg.naturalWidth / propImg.naturalHeight;
-            ctx.drawImage(propImg, (-size * aspect) / 2, -size / 2, size * aspect, size);
-          } else {
-            ctx.fillStyle = ap.seed.color;
-            ctx.beginPath();
-            ctx.arc(0, 0, 7, 0, Math.PI * 2);
-            ctx.fill();
-          }
+          drawCustomProjectile(ctx, ap.seed, angle, now);
           ctx.restore();
         }
       }
 
-      // 8. Orbital Beams, Shockwaves, Particles & Floating Texts
+      // 8. Orbital Beams, Fireballs, Shockwaves, Lightning, Particles & Floating Texts
       for (const b of w.beams) {
         const a = Math.max(0, b.life / b.maxLife);
         ctx.save();
         ctx.globalAlpha = a;
         const grad = ctx.createLinearGradient(b.x - b.width / 2, 0, b.x + b.width / 2, 0);
-        grad.addColorStop(0, 'rgba(192, 132, 252, 0)');
-        grad.addColorStop(0.5, '#f0abfc');
-        grad.addColorStop(1, 'rgba(192, 132, 252, 0)');
+        grad.addColorStop(0, 'rgba(253, 224, 71, 0)');
+        grad.addColorStop(0.35, b.color);
+        grad.addColorStop(0.5, '#ffffff');
+        grad.addColorStop(0.65, b.color);
+        grad.addColorStop(1, 'rgba(253, 224, 71, 0)');
         ctx.fillStyle = grad;
         ctx.fillRect(b.x - b.width / 2, 0, b.width, b.y + 20);
+        ctx.restore();
+      }
+
+      drawLightningArcs(ctx, w.lightningArcs);
+
+      for (const fb of w.fireballs) {
+        const a = Math.max(0, fb.life / fb.maxLife);
+        ctx.save();
+        ctx.globalAlpha = a;
+        const fGrad = ctx.createRadialGradient(fb.x, fb.y, 2, fb.x, fb.y, Math.max(4, fb.radius));
+        fGrad.addColorStop(0, '#ffffff');
+        fGrad.addColorStop(0.32, '#fef08a');
+        fGrad.addColorStop(0.68, fb.color);
+        fGrad.addColorStop(1, 'rgba(239, 68, 68, 0)');
+        ctx.fillStyle = fGrad;
+        ctx.beginPath();
+        ctx.arc(fb.x, fb.y, fb.radius, 0, Math.PI * 2);
+        ctx.fill();
         ctx.restore();
       }
 
@@ -1098,7 +1152,7 @@ export function BattlefieldCanvas({
         ctx.save();
         ctx.globalAlpha = a;
         ctx.strokeStyle = s.color;
-        ctx.lineWidth = 4 * a + 1;
+        ctx.lineWidth = 5 * a + 1.5;
         ctx.beginPath();
         ctx.arc(s.x, s.y, s.radius, 0, Math.PI * 2);
         ctx.stroke();
@@ -1107,7 +1161,7 @@ export function BattlefieldCanvas({
 
       for (const p of w.particles) {
         ctx.save();
-        ctx.globalAlpha = p.alpha;
+        ctx.globalAlpha = p.kind === 'smoke' ? p.alpha * 0.55 : p.alpha;
         ctx.fillStyle = p.color;
         ctx.beginPath();
         ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
@@ -1116,15 +1170,19 @@ export function BattlefieldCanvas({
       }
 
       for (const ft of w.floatingTexts) {
+        const a = Math.max(0, Math.min(1, ft.life / ft.maxLife));
+        const popScale = Math.min(1.25, 0.9 + (1 - a) * 0.45);
         ctx.save();
-        ctx.globalAlpha = Math.max(0, Math.min(1, ft.life / ft.maxLife));
-        ctx.font = '900 20px system-ui, sans-serif';
+        ctx.translate(ft.x, ft.y);
+        ctx.scale(popScale, popScale);
+        ctx.globalAlpha = a;
+        ctx.font = '900 23px system-ui, sans-serif';
         ctx.textAlign = 'center';
-        ctx.lineWidth = 4;
+        ctx.lineWidth = 5;
         ctx.strokeStyle = '#0f172a';
-        ctx.strokeText(ft.text, ft.x, ft.y);
+        ctx.strokeText(ft.text, 0, 0);
         ctx.fillStyle = ft.color;
-        ctx.fillText(ft.text, ft.x, ft.y);
+        ctx.fillText(ft.text, 0, 0);
         ctx.restore();
       }
 
@@ -1133,7 +1191,27 @@ export function BattlefieldCanvas({
     };
 
     rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
+    const canvasEl = canvasRef.current;
+    const ro =
+      canvasEl && typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => {
+            if (!canvasRef.current) return;
+            const dpr = Math.min(2, window.devicePixelRatio || 1);
+            const r = canvasRef.current.getBoundingClientRect();
+            const nw = Math.max(1, Math.round(r.width * dpr));
+            const nh = Math.max(1, Math.round(r.height * dpr));
+            if (canvasRef.current.width !== nw || canvasRef.current.height !== nh) {
+              canvasRef.current.width = nw;
+              canvasRef.current.height = nh;
+            }
+          })
+        : null;
+    if (ro && canvasEl) ro.observe(canvasEl);
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      ro?.disconnect();
+    };
   }, []);
 
   return (

@@ -103,7 +103,7 @@ export function TankGuideModal({ onClose }: { onClose: () => void }) {
                     }}
                   >
                     <img
-                      src={`/assets/tanks/${tank.id}_full.png`}
+                      src={`/assets/tanks/${tank.id}_quarter.png`}
                       alt={tank.name}
                       style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}
                     />

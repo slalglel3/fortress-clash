@@ -1,0 +1,55 @@
+{
+  "atlas": "/home/slalglel/game/projects/fortress-clash/public/assets/props/props_atlas.png",
+  "width": 772,
+  "height": 104,
+  "frames": {
+    "proj_cannonball": {
+      "x": 4,
+      "y": 4,
+      "w": 96,
+      "h": 96
+    },
+    "proj_bio": {
+      "x": 104,
+      "y": 4,
+      "w": 95,
+      "h": 96
+    },
+    "proj_plasma": {
+      "x": 203,
+      "y": 4,
+      "w": 96,
+      "h": 96
+    },
+    "item_double": {
+      "x": 303,
+      "y": 4,
+      "w": 96,
+      "h": 96
+    },
+    "item_power": {
+      "x": 403,
+      "y": 4,
+      "w": 93,
+      "h": 96
+    },
+    "item_teleport": {
+      "x": 500,
+      "y": 4,
+      "w": 68,
+      "h": 96
+    },
+    "item_repair": {
+      "x": 572,
+      "y": 4,
+      "w": 96,
+      "h": 89
+    },
+    "proj_carrot": {
+      "x": 672,
+      "y": 4,
+      "w": 96,
+      "h": 45
+    }
+  }
+}

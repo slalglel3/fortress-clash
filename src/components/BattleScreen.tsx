@@ -227,6 +227,7 @@ export function BattleScreen({
     };
   }, [charging, onAimChange, triggerFire]);
 
+  const btnSz = isLandscape ? '38px' : '44px';
   const activeDef = activeTank ? TANKS[activeTank.tankId] : null;
   const mapDef = MAPS[snapshot.mapId];
   const prevPower = activeTank?.lastPower ?? null;
@@ -503,19 +504,19 @@ export function BattleScreen({
         style={{
           background: 'rgba(15, 23, 42, 0.92)',
           border: '1px solid rgba(148, 163, 184, 0.25)',
-          borderRadius: '14px',
-          padding: '8px 10px',
+          borderRadius: '12px',
+          padding: isLandscape ? '6px 8px' : '8px 10px',
           display: 'flex',
           flexDirection: isLandscape ? 'row' : 'column',
           alignItems: 'center',
           justifyContent: 'space-between',
-          gap: '8px',
+          gap: isLandscape ? '6px' : '8px',
           opacity: canControlActive ? 1 : 0.58,
           zIndex: 10,
         }}
       >
         {/* Left: Move + Angle + Stats */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', justifyContent: 'center' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: isLandscape ? 'nowrap' : 'wrap', justifyContent: 'center' }}>
           {/* Move Left / Right */}
           <div style={{ display: 'flex', gap: '4px' }}>
             <button
@@ -534,10 +535,10 @@ export function BattleScreen({
               }}
               aria-label="왼쪽 이동"
               style={{
-                width: '44px',
-                height: '44px',
-                minWidth: '44px',
-                minHeight: '44px',
+                width: btnSz,
+                height: btnSz,
+                minWidth: btnSz,
+                minHeight: btnSz,
                 borderRadius: '10px',
                 background: 'linear-gradient(180deg, #334155, #1e293b)',
                 border: '1px solid #475569',
@@ -546,7 +547,7 @@ export function BattleScreen({
                 justifyContent: 'center',
               }}
             >
-              <ChevronLeft size={22} />
+              <ChevronLeft size={20} />
             </button>
             <button
               disabled={!canControlActive}
@@ -564,10 +565,10 @@ export function BattleScreen({
               }}
               aria-label="오른쪽 이동"
               style={{
-                width: '44px',
-                height: '44px',
-                minWidth: '44px',
-                minHeight: '44px',
+                width: btnSz,
+                height: btnSz,
+                minWidth: btnSz,
+                minHeight: btnSz,
                 borderRadius: '10px',
                 background: 'linear-gradient(180deg, #334155, #1e293b)',
                 border: '1px solid #475569',
@@ -576,7 +577,7 @@ export function BattleScreen({
                 justifyContent: 'center',
               }}
             >
-              <ChevronRight size={22} />
+              <ChevronRight size={20} />
             </button>
           </div>
 
@@ -598,10 +599,10 @@ export function BattleScreen({
               }}
               aria-label="포각 올리기"
               style={{
-                width: '44px',
-                height: '44px',
-                minWidth: '44px',
-                minHeight: '44px',
+                width: btnSz,
+                height: btnSz,
+                minWidth: btnSz,
+                minHeight: btnSz,
                 borderRadius: '10px',
                 background: 'linear-gradient(180deg, #334155, #1e293b)',
                 border: '1px solid #475569',
@@ -610,23 +611,23 @@ export function BattleScreen({
                 justifyContent: 'center',
               }}
             >
-              <ChevronUp size={22} />
+              <ChevronUp size={20} />
             </button>
 
             <div
               style={{
-                minWidth: '64px',
+                minWidth: isLandscape ? '54px' : '64px',
                 textAlign: 'center',
                 background: '#0f172a',
                 borderRadius: '10px',
-                padding: '4px 6px',
+                padding: '3px 5px',
                 border: '1px solid #334155',
               }}
             >
-              <div style={{ fontSize: '16px', fontWeight: 900, color: '#38bdf8' }}>
+              <div style={{ fontSize: isLandscape ? '14px' : '16px', fontWeight: 900, color: '#38bdf8' }}>
                 {activeTank?.aimAngleDeg ?? 45}°
               </div>
-              <div style={{ fontSize: '10px', color: '#94a3b8' }}>
+              <div style={{ fontSize: '9px', color: '#94a3b8' }}>
                 연료 {Math.round(activeTank?.fuel ?? 0)}
               </div>
             </div>
@@ -647,10 +648,10 @@ export function BattleScreen({
               }}
               aria-label="포각 내리기"
               style={{
-                width: '44px',
-                height: '44px',
-                minWidth: '44px',
-                minHeight: '44px',
+                width: btnSz,
+                height: btnSz,
+                minWidth: btnSz,
+                minHeight: btnSz,
                 borderRadius: '10px',
                 background: 'linear-gradient(180deg, #334155, #1e293b)',
                 border: '1px solid #475569',
@@ -659,13 +660,13 @@ export function BattleScreen({
                 justifyContent: 'center',
               }}
             >
-              <ChevronDown size={22} />
+              <ChevronDown size={20} />
             </button>
           </div>
         </div>
 
         {/* Center: Weapons 1 & 2 + 4 Items */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', justifyContent: 'center' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: isLandscape ? 'nowrap' : 'wrap', justifyContent: 'center' }}>
           {activeDef &&
             activeDef.weapons.map((w) => {
               const selected = activeTank?.selectedWeapon === w.slot;
@@ -678,8 +679,8 @@ export function BattleScreen({
                     onAimChange({ weaponSlot: w.slot });
                   }}
                   style={{
-                    height: '42px',
-                    padding: '0 10px',
+                    height: btnSz,
+                    padding: isLandscape ? '0 7px' : '0 10px',
                     borderRadius: '10px',
                     background: selected ? 'linear-gradient(180deg, #0284c7, #0369a1)' : '#1e293b',
                     border: `1.5px solid ${selected ? '#7dd3fc' : '#334155'}`,
@@ -687,13 +688,13 @@ export function BattleScreen({
                     flexDirection: 'column',
                     justifyContent: 'center',
                     alignItems: 'flex-start',
-                    minWidth: '72px',
+                    minWidth: isLandscape ? '60px' : '72px',
                   }}
                 >
-                  <span style={{ fontSize: '11px', fontWeight: 800, color: '#fff' }}>
-                    {w.slot}. {w.shortName}
+                  <span style={{ fontSize: '11px', fontWeight: 800, color: '#fff', whiteSpace: 'nowrap' }}>
+                    {w.slot}.{w.shortName}
                   </span>
-                  <span style={{ fontSize: '10px', color: '#cbd5e1' }}>DMG {w.damage}</span>
+                  <span style={{ fontSize: '9px', color: '#cbd5e1' }}>DMG {w.damage}</span>
                 </button>
               );
             })}
@@ -712,10 +713,10 @@ export function BattleScreen({
                 }}
                 title={ITEMS[itemId].description}
                 style={{
-                  width: '44px',
-                  height: '44px',
-                  minWidth: '44px',
-                  minHeight: '44px',
+                  width: btnSz,
+                  height: btnSz,
+                  minWidth: btnSz,
+                  minHeight: btnSz,
                   borderRadius: '10px',
                   background: isApplied ? '#eab308' : '#1e293b',
                   border: `1.5px solid ${isApplied ? '#fef08a' : count > 0 ? '#475569' : '#1e293b'}`,
@@ -730,7 +731,7 @@ export function BattleScreen({
                 <img
                   src={getItemPropUrl(itemId)}
                   alt={ITEMS[itemId].name}
-                  style={{ width: '28px', height: '28px', objectFit: 'contain', pointerEvents: 'none' }}
+                  style={{ width: isLandscape ? '24px' : '28px', height: isLandscape ? '24px' : '28px', objectFit: 'contain', pointerEvents: 'none' }}
                 />
                 <span
                   style={{
@@ -758,14 +759,14 @@ export function BattleScreen({
           style={{
             display: 'flex',
             alignItems: 'center',
-            gap: '8px',
-            flex: isLandscape ? '1 1 220px' : '0 0 auto',
+            gap: isLandscape ? '6px' : '8px',
+            flex: isLandscape ? '1 1 190px' : '0 0 auto',
             width: isLandscape ? 'auto' : '100%',
             maxWidth: '420px',
           }}
         >
           {/* Power Gauge */}
-          <div style={{ flex: 1, minWidth: '110px' }}>
+          <div style={{ flex: 1, minWidth: '84px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', marginBottom: '3px' }}>
               <span style={{ fontWeight: 800, color: '#fbbf24' }}>파워 {chargePower}%</span>
               {prevPower !== null && (
@@ -832,25 +833,25 @@ export function BattleScreen({
               if (charging) setCharging(false);
             }}
             style={{
-              height: '46px',
-              padding: '0 18px',
-              borderRadius: '12px',
+              height: isLandscape ? '38px' : '46px',
+              padding: isLandscape ? '0 11px' : '0 18px',
+              borderRadius: '10px',
               background: charging
                 ? 'linear-gradient(180deg, #f97316, #dc2626)'
                 : 'linear-gradient(180deg, #ef4444, #b91c1c)',
               border: '2px solid #fca5a5',
-              fontSize: '14px',
+              fontSize: isLandscape ? '13px' : '14px',
               fontWeight: 900,
               color: '#fff',
               display: 'flex',
               alignItems: 'center',
-              gap: '6px',
+              gap: '5px',
               boxShadow: charging ? '0 0 18px rgba(249, 115, 22, 0.7)' : '0 4px 12px rgba(0,0,0,0.4)',
               whiteSpace: 'nowrap',
             }}
           >
-            <Flame size={18} />
-            <span>{charging ? '떼면 발사!' : '꾹 눌러 발사'}</span>
+            <Flame size={16} />
+            <span>{charging ? '떼면 발사!' : isLandscape ? '발사 (홀드)' : '꾹 눌러 발사'}</span>
           </button>
 
           <button
@@ -861,10 +862,10 @@ export function BattleScreen({
             }}
             title="턴 넘기기"
             style={{
-              width: '40px',
-              height: '44px',
-              minWidth: '40px',
-              minHeight: '44px',
+              width: btnSz,
+              height: btnSz,
+              minWidth: btnSz,
+              minHeight: btnSz,
               borderRadius: '10px',
               background: '#1e293b',
               border: '1px solid #475569',

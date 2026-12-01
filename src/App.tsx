@@ -405,8 +405,9 @@ export function App() {
         justifyContent: 'center',
         background: 'radial-gradient(circle at 50% 20%, #1d4ed8 0%, #0f172a 55%, #020617 100%)',
         position: 'relative',
-        overflow: 'hidden',
-        gap: '16px',
+        overflowY: 'auto',
+        overflowX: 'hidden',
+        gap: '12px',
       }}
     >
       {/* Top Right Audio Button */}
@@ -523,11 +524,11 @@ export function App() {
       {/* Main Action Buttons */}
       <div
         style={{
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '10px',
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))',
+          gap: '8px',
           width: '100%',
-          maxWidth: '420px',
+          maxWidth: '680px',
         }}
       >
         <button

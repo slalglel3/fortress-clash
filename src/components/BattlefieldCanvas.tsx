@@ -1030,7 +1030,13 @@ export function BattlefieldCanvas({
 
         ctx.font = '700 12px system-ui, sans-serif';
         ctx.textAlign = 'center';
-        const tag = isMe ? `★ ${c.name}` : c.kind === 'ai' ? `[AI] ${c.name}` : c.name;
+        const tag = isMe
+          ? `★ ${c.name}`
+          : c.kind === 'ai'
+            ? c.name.startsWith('AI')
+              ? c.name
+              : `[AI] ${c.name}`
+            : c.name;
         ctx.lineWidth = 3;
         ctx.strokeStyle = 'rgba(15, 23, 42, 0.95)';
         ctx.strokeText(tag, 0, plateY - 6);

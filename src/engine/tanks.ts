@@ -393,7 +393,7 @@ export const MAPS: Record<MapId, MapDef> = {
     crustHighlight: '#bbf7d0',
     charredColor: '#292524',
     waterColor: 'rgba(56, 189, 248, 0.35)',
-    bgAsset: '/assets/bg_sky_citadel.jpg',
+    bgAsset: '/assets/backgrounds/bg_sky_citadel.jpg',
   },
   volcano: {
     id: 'volcano',
@@ -411,7 +411,7 @@ export const MAPS: Record<MapId, MapDef> = {
     crustHighlight: '#fdba74',
     charredColor: '#0c0a09',
     waterColor: 'rgba(249, 115, 22, 0.45)',
-    bgAsset: '/assets/bg_volcano.jpg',
+    bgAsset: '/assets/backgrounds/bg_volcano.jpg',
   },
   sunset_canyon: {
     id: 'sunset_canyon',
@@ -429,7 +429,7 @@ export const MAPS: Record<MapId, MapDef> = {
     crustHighlight: '#fef3c7',
     charredColor: '#292524',
     waterColor: 'rgba(245, 158, 11, 0.3)',
-    bgAsset: '/assets/bg_sunset_canyon.jpg',
+    bgAsset: '/assets/backgrounds/bg_sunset_canyon.jpg',
   },
 };
 

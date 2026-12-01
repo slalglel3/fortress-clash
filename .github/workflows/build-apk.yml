@@ -1,0 +1,124 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test-and-build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: gradle
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: |
+          npm ci --prefer-offline || npm install
+
+      - name: Type-Check & Run Engine/Server Tests
+        run: |
+          npm run lint
+          npm test
+
+      - name: Build Web Application & Server
+        run: |
+          npm run build
+          npm run build:server
+
+      - name: Sync Capacitor Android
+        run: |
+          npx cap sync android
+
+      - name: Grant Execute Permission for Gradlew
+        run: |
+          chmod +x android/gradlew
+
+      - name: Determine Version and Tag
+        id: get_version
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG_NAME="${GITHUB_REF_NAME}"
+          else
+            TAG_NAME="v${VERSION}-preview"
+          fi
+          echo "version=${VERSION}" >> $GITHUB_OUTPUT
+          echo "tag=${TAG_NAME}" >> $GITHUB_OUTPUT
+
+      - name: Build Android APK
+        run: |
+          cd android
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Sign & Verify APK with Persistent Keystore (v1 + v2)
+        run: |
+          mkdir -p build-output
+          VERSION="${{ steps.get_version.outputs.version }}"
+          APK_OUT="build-output/fortress-clash-v${VERSION}.apk"
+          cp android/app/build/outputs/apk/debug/app-debug.apk "$APK_OUT"
+
+          APKSIGNER=$(find $ANDROID_HOME/build-tools -name apksigner | sort -V | tail -n 1)
+          echo "Signing $APK_OUT with persistent keystore (minSdk 23, v1 + v2)..."
+          $APKSIGNER sign \
+            --ks keystore/fortress-clash.keystore \
+            --ks-pass pass:fortress2026 \
+            --key-pass pass:fortress2026 \
+            --ks-key-alias fortressclash \
+            --min-sdk-version 23 \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            "$APK_OUT"
+
+          echo "Verifying APK signature..."
+          $APKSIGNER verify --verbose "$APK_OUT"
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fortress-clash-apk
+          path: build-output/*.apk
+          retention-days: 30
+
+      - name: Create GitHub Release and Upload APK
+        uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main'
+        with:
+          tag_name: ${{ steps.get_version.outputs.tag }}
+          name: "포트리스 클래시 (Fortress Clash) ${{ steps.get_version.outputs.tag }}"
+          body: |
+            ## 🎮 포트리스 클래시 (Fortress Clash) ${{ steps.get_version.outputs.tag }}
+
+            ### ✨ 주요 기능
+            - **최대 8인 동시 전투**: 개인전(FFA) 및 팀전(2~4팀), 사람 vs 사람 vs AI 혼합 대전
+            - **PC 서버 연동 멀티플레이**: PC에서 `npm run server` 실행 후 스마트폰 APK로 실시간 접속 (Tailscale / LAN 지원)
+            - **오프라인 VS AI & 패스 앤 플레이**: 인터넷 없이도 단독 AI 대결 지원
+            - **6종 탱크 & 실시간 2D 지형 파괴**: 캐논, 캐롯, 미사일, 듀크, 이온, 슈탱 (번지 낙사·독가스 장판·위성 낙뢰·블랙홀탄)
+            - **영구 서명키(v1+v2, minSdk 23) 적용**: 안드로이드 기기 직접 설치 및 무충돌 덮어쓰기 업데이트 지원
+
+            ### 📦 설치 및 PC 서버 연동 방법
+            1. 첨부된 `fortress-clash-v${{ steps.get_version.outputs.version }}.apk` 파일을 스마트폰에 다운로드해 설치하세요.
+            2. PC에서 `npm run server` 실행 후, 앱의 **[PC 서버 온라인 대전]** 메뉴에서 표시된 PC 주소(`ws://<PC_IP>:3847`)로 연결하면 스마트폰과 PC 브라우저가 함께 최대 8인 대전이 가능합니다.
+          draft: false
+          prerelease: false
+          files: |
+            build-output/*.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

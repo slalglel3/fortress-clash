@@ -199,21 +199,23 @@ export function BattleScreen({
     let raf = 0;
     let last = performance.now();
     chargeDirRef.current = 1;
-    let current = 8;
-    setChargePower(8);
+    let current = 1;
+    setChargePower(1);
 
     const step = (now: number) => {
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
-      current += chargeDirRef.current * dt * 68;
+      // Nonlinear variable-rate acceleration: gentle low-end tap control (~0.1s -> ~2%) scaling up at higher power
+      const rate = 8 + 0.68 * current;
+      current += chargeDirRef.current * dt * rate;
       if (current >= 100) {
         current = 100;
         chargeDirRef.current = -1;
-      } else if (current <= 6) {
-        current = 6;
+      } else if (current <= 1) {
+        current = 1;
         chargeDirRef.current = 1;
       }
-      setChargePower(Math.round(current));
+      setChargePower(Math.max(1, Math.round(current)));
       raf = requestAnimationFrame(step);
     };
     raf = requestAnimationFrame(step);
@@ -224,7 +226,7 @@ export function BattleScreen({
     (overridePower?: number) => {
       if (!canControlRef.current || !activeTankRef.current) return;
       const t = activeTankRef.current;
-      const pwr = Math.max(5, Math.min(100, Math.round(overridePower ?? chargeValRef.current)));
+      const pwr = Math.max(1, Math.min(100, Math.round(overridePower ?? chargeValRef.current)));
       setCharging(false);
       onFire({
         power: pwr,

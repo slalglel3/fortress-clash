@@ -223,4 +223,23 @@ describe('FortressMatch Combat, Weapons & Items', () => {
       expect(tank.weapons[1].projectileVisual).toBeTruthy();
     }
   });
+
+  it('supports close-range 1% power fire hitting adjacent distances cleanly', () => {
+    const match = new FortressMatch({
+      seed: 31415,
+      mapId: 'sky_citadel',
+      teamMode: 'ffa',
+      combatants: makeCombatants(2, 1),
+    });
+    const shooter = match.getActiveCombatant()!;
+    const resLow = match.fireActiveTank(shooter.slotIndex, {
+      power: 1,
+      angleDeg: 45,
+      facing: shooter.facing,
+      weaponSlot: 1,
+    })!;
+    expect(resLow.power).toBe(1);
+    const travel = Math.hypot(resLow.impacts[0].x - shooter.x, resLow.impacts[0].y - shooter.y);
+    expect(travel).toBeLessThan(90);
+  });
 });

@@ -1043,7 +1043,7 @@ export function BattlefieldCanvas({
           ctx.setLineDash([5, 5]);
           ctx.beginPath();
           ctx.moveTo(localMx, localMy);
-          const guideLen = 36 + (st.aimPowerPreview / 100) * 52;
+          const guideLen = 18 + (st.aimPowerPreview / 100) * 70;
           ctx.lineTo(localMx + Math.cos(muzzle.rad) * guideLen, localMy + Math.sin(muzzle.rad) * guideLen);
           ctx.stroke();
           ctx.setLineDash([]);

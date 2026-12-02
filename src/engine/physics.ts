@@ -13,7 +13,7 @@ import type {
 
 export const GRAVITY = 460;
 export const WIND_ACCEL_PER_UNIT = 18;
-export const MIN_LAUNCH_SPEED = 240;
+export const MIN_LAUNCH_SPEED = 78;
 export const MAX_LAUNCH_SPEED = 1040;
 export const SIM_DT = 1 / 60;
 export const MAX_FLIGHT_SEC = 10.0;
@@ -57,7 +57,7 @@ export function buildProjectileSeeds(
   const isPowerUp = usedItem === 'power';
   const isDouble = usedItem === 'double';
   const isTeleport = usedItem === 'teleport';
-  const clampedPower = Math.max(5, Math.min(100, power));
+  const clampedPower = Math.max(1, Math.min(100, power));
   const dmgScale = isPowerUp ? 1.35 : 1.0;
   const radScale = isPowerUp ? 1.35 : 1.0;
 

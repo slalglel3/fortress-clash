@@ -224,7 +224,7 @@ export class FortressMatch {
     shooter.facing = params.facing;
     shooter.aimAngleDeg = Math.max(5, Math.min(85, Math.round(params.angleDeg)));
     shooter.selectedWeapon = params.weaponSlot;
-    const clampedPower = Math.max(5, Math.min(100, Math.round(params.power)));
+    const clampedPower = Math.max(1, Math.min(100, Math.round(params.power)));
     shooter.lastPower = clampedPower;
 
     const usedItem = shooter.activeItem;

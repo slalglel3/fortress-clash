@@ -115,9 +115,9 @@ export function computeAiTurnPlan(match: FortressMatch, slotIndex: number): AiTu
     return { score, distToTarget };
   };
 
-  // Coarse grid sweep over angle & power
+  // Coarse grid sweep over angle & power (including ultra-close shots)
   const angles = [22, 32, 42, 52, 64, 74];
-  const powers = [20, 32, 44, 56, 68, 80, 92];
+  const powers = [6, 14, 24, 36, 48, 60, 74, 88];
 
   for (const wSlot of weaponChoices) {
     for (const ang of angles) {
@@ -138,7 +138,7 @@ export function computeAiTurnPlan(match: FortressMatch, slotIndex: number): AiTu
   for (let da = -6; da <= 6; da += 2) {
     for (let dp = -8; dp <= 8; dp += 2) {
       const ang = Math.max(8, Math.min(84, bestAngle + da));
-      const pwr = Math.max(10, Math.min(100, bestPower + dp));
+      const pwr = Math.max(1, Math.min(100, bestPower + dp));
       const res = evalShot(bestWeapon, ang, pwr);
       if (res.score > bestScore) {
         bestScore = res.score;
@@ -166,7 +166,7 @@ export function computeAiTurnPlan(match: FortressMatch, slotIndex: number): AiTu
   const randA = ((Math.sin(match.turnNumber * 12.9898 + slotIndex * 78.233) * 43758.5453) % 1) * 2 - 1;
   const randP = ((Math.cos(match.turnNumber * 39.346 + slotIndex * 11.135) * 24634.6345) % 1) * 2 - 1;
   const finalAngle = Math.max(8, Math.min(84, Math.round(bestAngle + randA * angleJitter)));
-  const finalPower = Math.max(10, Math.min(100, Math.round(bestPower + randP * powerJitter)));
+  const finalPower = Math.max(1, Math.min(100, Math.round(bestPower + randP * powerJitter)));
 
   return {
     moveDir,

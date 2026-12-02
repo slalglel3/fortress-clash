@@ -703,3 +703,62 @@ export function drawTankAmbientEffects(
 
   ctx.restore();
 }
+
+/**
+ * Renders animated roadwheel hub rotation and crawling caterpillar track cleats when tank is driving.
+ * Runs inside the local scaled/rotated chassis transform.
+ */
+export function drawTankWheelMotion(
+  ctx: CanvasRenderingContext2D,
+  tankId: TankId,
+  drawW: number,
+  drawH: number,
+  wheelPhase: number,
+  moveActivity: number,
+): void {
+  if (moveActivity <= 0.02 || tankId === 'gecko') return;
+
+  const alpha = Math.min(0.85, moveActivity * 0.85);
+  ctx.save();
+
+  // Roadwheel centers along bottom caterpillar track bed
+  const wheelY = -drawH * 0.14;
+  const wheelRadius = Math.max(3.6, drawH * 0.085);
+  const wheelXs = [-drawW * 0.27, -drawW * 0.135, 0, drawW * 0.135, drawW * 0.27];
+
+  for (let wIdx = 0; wIdx < wheelXs.length; wIdx++) {
+    const wx = wheelXs[wIdx];
+    const ang = wheelPhase + wIdx * 0.3;
+    ctx.save();
+    ctx.translate(wx, wheelY);
+    ctx.rotate(ang);
+
+    // Subtle spinning hub spoke cross so individual wheel rotation is crisp and visible
+    ctx.strokeStyle =
+      tankId === 'gauss'
+        ? `rgba(103, 232, 249, ${alpha * 0.85})`
+        : `rgba(226, 232, 240, ${alpha * 0.55})`;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(-wheelRadius * 0.72, 0);
+    ctx.lineTo(wheelRadius * 0.72, 0);
+    ctx.moveTo(0, -wheelRadius * 0.72);
+    ctx.lineTo(0, wheelRadius * 0.72);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Crawling track cleat notches along the bottom tread line
+  const trackLeft = -drawW * 0.34;
+  const trackRight = drawW * 0.32;
+  const trackSpan = trackRight - trackLeft;
+  const cleatCount = 8;
+  const step = trackSpan / cleatCount;
+  const offset = ((wheelPhase * 5.5) % step + step) % step;
+  ctx.fillStyle = `rgba(15, 23, 42, ${alpha * 0.75})`;
+  for (let cx = trackLeft + offset; cx <= trackRight; cx += step) {
+    ctx.fillRect(cx - 1.5, -2.5, 3, 2.5);
+  }
+
+  ctx.restore();
+}

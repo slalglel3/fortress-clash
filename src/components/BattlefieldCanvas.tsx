@@ -21,6 +21,7 @@ import {
   drawCustomProjectile,
   drawLightningArcs,
   drawTankAmbientEffects,
+  drawTankWheelMotion,
   spawnFlightTrailParticle,
   spawnSignatureExplosion,
   type VfxBeam,
@@ -233,6 +234,7 @@ export function BattlefieldCanvas({
     lightningArcs: VfxLightningArc[];
     floatingTexts: FloatingText[];
     hitFlashes: Map<number, number>;
+    tankMotion: Map<number, { wheelPhase: number; moveActivity: number }>;
     impactFocus: { x: number; y: number; untilMs: number } | null;
     hitstopUntilMs: number;
     shakeTrauma: number;
@@ -259,6 +261,7 @@ export function BattlefieldCanvas({
     lightningArcs: [],
     floatingTexts: [],
     hitFlashes: new Map(),
+    tankMotion: new Map(),
     impactFocus: null,
     hitstopUntilMs: 0,
     shakeTrauma: 0,
@@ -297,6 +300,7 @@ export function BattlefieldCanvas({
       w.lightningArcs = [];
       w.floatingTexts = [];
       w.hitFlashes.clear();
+      w.tankMotion.clear();
       w.impactFocus = null;
       w.hitstopUntilMs = 0;
       const active = snapshot.combatants.find((c) => c.slotIndex === snapshot.activeSlotIndex);
@@ -320,6 +324,34 @@ export function BattlefieldCanvas({
         w.syncedCraterCount = snapshot.craters.length;
       }
       w.preAnimMask = new TerrainMask(snapshot.mapId, snapshot.seed, snapshot.craters);
+      for (const c of snapshot.combatants) {
+        const prev = w.visualCombatants.find((v) => v.slotIndex === c.slotIndex);
+        if (prev && c.alive) {
+          const dx = c.x - prev.x;
+          if (Math.abs(dx) > 0.05) {
+            const mot = w.tankMotion.get(c.slotIndex) ?? { wheelPhase: 0, moveActivity: 0 };
+            mot.wheelPhase += dx * 0.25;
+            mot.moveActivity = 1.0;
+            w.tankMotion.set(c.slotIndex, mot);
+
+            if (Math.random() < 0.72) {
+              w.particles.push({
+                x: c.x - Math.sign(dx) * 20 + (Math.random() - 0.5) * 8,
+                y: c.y - 2,
+                vx: -Math.sign(dx) * (18 + Math.random() * 26),
+                vy: -12 - Math.random() * 22,
+                radius: 3.5 + Math.random() * 3.5,
+                color: snapshot.mapId === 'volcano' ? '#78716c' : 'rgba(203, 213, 225, 0.75)',
+                alpha: 0.65,
+                life: 0.42,
+                maxLife: 0.42,
+                gravity: 28,
+                kind: 'smoke',
+              });
+            }
+          }
+        }
+      }
       w.visualCombatants = snapshot.combatants.map((c) => ({ ...c }));
       w.visualHazards = snapshot.hazards.map((h) => ({ ...h }));
     }
@@ -828,6 +860,12 @@ export function BattlefieldCanvas({
         if (w.lightningArcs[i].life <= 0) w.lightningArcs.splice(i, 1);
       }
 
+      for (const mot of w.tankMotion.values()) {
+        if (mot.moveActivity > 0) {
+          mot.moveActivity = Math.max(0, mot.moveActivity - dt * 4.5);
+        }
+      }
+
       for (let i = w.floatingTexts.length - 1; i >= 0; i--) {
         const ft = w.floatingTexts[i];
         ft.life -= dt;
@@ -990,16 +1028,32 @@ export function BattlefieldCanvas({
         ctx.ellipse(0, 1, 28, 6, 0, 0, Math.PI * 2);
         ctx.fill();
 
-        // Slope tilt + facing mirror + firing recoil kick
+        // Slope tilt + facing mirror + suspension bounce/pitch when driving + firing recoil kick
         ctx.save();
         const isShootingNow = w.animShooterSlotIndex === c.slotIndex && w.animTimeSec < 0.25;
         const recoil = isShootingNow ? Math.max(0, 1 - w.animTimeSec / 0.25) * 6 : 0;
-        ctx.rotate((c.slopeDeg * 0.55 * Math.PI) / 180);
-        ctx.scale(c.facing, 1);
+        const mot = w.tankMotion.get(c.slotIndex);
+        const moveActivity = mot?.moveActivity ?? 0;
+        const wheelPhase = mot?.wheelPhase ?? 0;
+        const isSpider = c.tankId === 'gecko';
+        const bounceY =
+          moveActivity > 0.01
+            ? -Math.abs(Math.sin(wheelPhase * (isSpider ? 2.1 : 1.45))) * (isSpider ? 3.8 : 2.6) * moveActivity -
+              (Math.sin(wheelPhase * 3.1) * 0.5 + 0.5) * 0.8 * moveActivity
+            : 0;
+        const rockRad =
+          moveActivity > 0.01 ? Math.sin(wheelPhase * 1.15) * (isSpider ? 0.075 : 0.052) * moveActivity : 0;
+        const squashY =
+          moveActivity > 0.01 ? 1 - Math.sin(wheelPhase * 2.9) * 0.025 * moveActivity : 1;
+
+        ctx.translate(0, bounceY);
+        ctx.rotate((c.slopeDeg * 0.55 * Math.PI) / 180 + rockRad);
+        ctx.scale(c.facing, squashY);
 
         const sideImg = tankSprites?.side;
         if (sideImg && sideImg.complete && sideImg.naturalWidth > 0) {
           ctx.drawImage(sideImg, -m.drawW / 2 - recoil, -m.drawH + 2, m.drawW, m.drawH);
+          drawTankWheelMotion(ctx, c.tankId, m.drawW, m.drawH, wheelPhase * c.facing, moveActivity);
           drawTankAmbientEffects(ctx, c.tankId, c.slotIndex, m.drawW, m.drawH, recoil, now, isActive);
         } else {
           // Vector fallback while images load

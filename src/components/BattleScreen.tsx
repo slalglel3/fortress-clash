@@ -74,6 +74,31 @@ export function BattleScreen({
     [snapshot],
   );
 
+  // Track last active human slot in multi-human local mode so AI turns keep showing player's HUD
+  const stickyHumanSlotRef = useRef<number | null>(null);
+  if (mode === 'local' && activeTank?.kind === 'human') {
+    stickyHumanSlotRef.current = activeTank.slotIndex;
+  }
+
+  // Persistent HUD tank: always show the local player's own tank (never swap bottom deck to AI / other players)
+  const hudTank = useMemo(() => {
+    if (mode === 'online' && mySlotIndex !== null) {
+      return snapshot.combatants.find((c) => c.slotIndex === mySlotIndex) ?? activeTank;
+    }
+    const humans = snapshot.combatants.filter((c) => c.kind === 'human');
+    if (humans.length === 1) {
+      return humans[0];
+    }
+    if (humans.length > 1) {
+      if (activeTank?.kind === 'human') return activeTank;
+      if (stickyHumanSlotRef.current !== null) {
+        return humans.find((h) => h.slotIndex === stickyHumanSlotRef.current) ?? humans[0];
+      }
+      return humans[0];
+    }
+    return activeTank;
+  }, [mode, mySlotIndex, snapshot.combatants, activeTank]);
+
   // Determine if the local user is allowed to control the active tank right now
   const canControlActive = useMemo(() => {
     if (snapshot.phase !== 'aiming' || pendingResolution !== null || !activeTank || !activeTank.alive) {
@@ -85,7 +110,7 @@ export function BattleScreen({
     return activeTank.kind === 'human' && activeTank.slotIndex === mySlotIndex;
   }, [snapshot.phase, pendingResolution, activeTank, mode, mySlotIndex]);
 
-  const effectiveMySlot = mode === 'local' ? (activeTank?.kind === 'human' ? activeTank.slotIndex : null) : mySlotIndex;
+  const effectiveMySlot = hudTank?.slotIndex ?? null;
 
   // Turn queue sorted by delay
   const turnQueue = useMemo(() => {
@@ -118,21 +143,21 @@ export function BattleScreen({
     };
   }, []);
 
-  // Reset charge preview to active tank's previous power on turn start
+  // Reset charge preview to player's previous power only when it becomes their controllable turn
   const prevTurnKeyRef = useRef<string>('');
   useEffect(() => {
     const key = `${snapshot.turnNumber}_${snapshot.activeSlotIndex}`;
     if (key !== prevTurnKeyRef.current) {
       prevTurnKeyRef.current = key;
       setCharging(false);
-      if (activeTank) {
-        setChargePower(activeTank.lastPower ?? 45);
-        if (canControlActive) {
-          sound.playTurnChime(true);
-        }
+      if (canControlActive && hudTank) {
+        setChargePower(hudTank.lastPower ?? 45);
+        sound.playTurnChime(true);
+      } else if (prevTurnKeyRef.current === key && hudTank && snapshot.turnNumber === 1) {
+        setChargePower(hudTank.lastPower ?? 45);
       }
     }
-  }, [snapshot.turnNumber, snapshot.activeSlotIndex, activeTank, canControlActive]);
+  }, [snapshot.turnNumber, snapshot.activeSlotIndex, hudTank, canControlActive]);
 
   useEffect(() => {
     if (snapshot.phase === 'gameover') {
@@ -243,9 +268,9 @@ export function BattleScreen({
   }, [charging, onAimChange, triggerFire]);
 
   const btnSz = isLandscape ? '38px' : '44px';
-  const activeDef = activeTank ? TANKS[activeTank.tankId] : null;
+  const hudDef = hudTank ? TANKS[hudTank.tankId] : null;
   const mapDef = MAPS[snapshot.mapId];
-  const prevPower = activeTank?.lastPower ?? null;
+  const prevPower = hudTank?.lastPower ?? null;
 
   return (
     <div
@@ -688,10 +713,10 @@ export function BattleScreen({
               }}
             >
               <div style={{ fontSize: isLandscape ? '14px' : '16px', fontWeight: 900, color: '#38bdf8' }}>
-                {activeTank?.aimAngleDeg ?? 45}°
+                {hudTank?.aimAngleDeg ?? 45}°
               </div>
               <div style={{ fontSize: '9px', color: '#94a3b8' }}>
-                연료 {Math.round(activeTank?.fuel ?? 0)}
+                연료 {Math.round(hudTank?.fuel ?? 0)}
               </div>
             </div>
 
@@ -728,11 +753,11 @@ export function BattleScreen({
           </div>
         </div>
 
-        {/* Center: Weapons 1 & 2 + 4 Items */}
+        {/* Center: Weapons 1 & 2 + 4 Items (always locked to player's own tank) */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: isLandscape ? 'nowrap' : 'wrap', justifyContent: 'center' }}>
-          {activeDef &&
-            activeDef.weapons.map((w) => {
-              const selected = activeTank?.selectedWeapon === w.slot;
+          {hudDef &&
+            hudDef.weapons.map((w) => {
+              const selected = hudTank?.selectedWeapon === w.slot;
               return (
                 <button
                   key={w.slot}
@@ -764,8 +789,8 @@ export function BattleScreen({
 
           {/* 4 Items */}
           {(['double', 'power', 'repair', 'teleport'] as ItemId[]).map((itemId) => {
-            const count = activeTank?.items[itemId] ?? 0;
-            const isApplied = activeTank?.activeItem === itemId;
+            const count = hudTank?.items[itemId] ?? 0;
+            const isApplied = hudTank?.activeItem === itemId;
             return (
               <button
                 key={itemId}

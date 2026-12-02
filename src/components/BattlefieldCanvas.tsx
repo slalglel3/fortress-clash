@@ -20,6 +20,7 @@ import { sound } from '../audio/soundSynth';
 import {
   drawCustomProjectile,
   drawLightningArcs,
+  drawTankAmbientEffects,
   spawnFlightTrailParticle,
   spawnSignatureExplosion,
   type VfxBeam,
@@ -999,6 +1000,7 @@ export function BattlefieldCanvas({
         const sideImg = tankSprites?.side;
         if (sideImg && sideImg.complete && sideImg.naturalWidth > 0) {
           ctx.drawImage(sideImg, -m.drawW / 2 - recoil, -m.drawH + 2, m.drawW, m.drawH);
+          drawTankAmbientEffects(ctx, c.tankId, c.slotIndex, m.drawW, m.drawH, recoil, now, isActive);
         } else {
           // Vector fallback while images load
           ctx.fillStyle = def.accentColor;

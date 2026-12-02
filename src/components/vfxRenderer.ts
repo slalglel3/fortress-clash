@@ -1,4 +1,4 @@
-import type { ProjectileImpact, ProjectileSeed } from '../engine/types';
+import type { ProjectileImpact, ProjectileSeed, TankId } from '../engine/types';
 
 export interface VfxParticle {
   x: number;
@@ -568,4 +568,138 @@ export function drawLightningArcs(ctx: CanvasRenderingContext2D, arcs: VfxLightn
     ctx.stroke();
     ctx.restore();
   }
+}
+
+/**
+ * Renders live code-driven tank signature effects (separated cleanly from static tank chassis sprites).
+ * Called inside the tank's facing & slope transform right after drawing its chassis.
+ */
+export function drawTankAmbientEffects(
+  ctx: CanvasRenderingContext2D,
+  tankId: TankId,
+  slotIndex: number,
+  drawW: number,
+  drawH: number,
+  recoil: number,
+  nowMs: number,
+  isActive: boolean,
+): void {
+  const t = nowMs * 0.001 + slotIndex * 1.37;
+  const boost = isActive ? 1.25 : 0.85;
+  ctx.save();
+  ctx.translate(-recoil, 0);
+
+  if (tankId === 'bolt') {
+    // Crackling cyan/white Tesla arcs over coil barrel & rear hover pod
+    const flicker = Math.sin(t * 22) * 0.5 + 0.5;
+    ctx.strokeStyle = flicker > 0.5 ? '#67e8f9' : '#bae6fd';
+    ctx.shadowColor = '#38bdf8';
+    ctx.shadowBlur = 10 * boost;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    for (let b = 0; b < 3; b++) {
+      const startX = b === 0 ? drawW * 0.08 : b === 1 ? -drawW * 0.28 : drawW * 0.14;
+      const startY = b === 0 ? -drawH * 0.62 : b === 1 ? -drawH * 0.42 : -drawH * 0.25;
+      const endX = b === 0 ? drawW * 0.48 : b === 1 ? drawW * 0.02 : drawW * 0.44;
+      const endY = b === 0 ? -drawH * 0.64 : b === 1 ? -drawH * 0.72 : -drawH * 0.48;
+      ctx.lineWidth = b === 0 ? 1.9 * boost : 1.35 * boost;
+      ctx.beginPath();
+      ctx.moveTo(startX, startY);
+      for (let s = 1; s < 5; s++) {
+        const f = s / 5;
+        const jx = Math.sin(t * (28 + b * 7) + s * 4.1) * 4.5;
+        const jy = Math.cos(t * (31 + b * 9) + s * 5.3) * 5.5;
+        ctx.lineTo(startX + (endX - startX) * f + jx, startY + (endY - startY) * f + jy);
+      }
+      ctx.lineTo(endX, endY);
+      ctx.stroke();
+    }
+
+    // Glowing plasma tip around Tesla muzzle
+    const tipGrad = ctx.createRadialGradient(drawW * 0.44, -drawH * 0.62, 1, drawW * 0.44, -drawH * 0.62, 11 * boost);
+    tipGrad.addColorStop(0, 'rgba(224, 242, 254, 0.92)');
+    tipGrad.addColorStop(0.5, 'rgba(56, 189, 248, 0.48)');
+    tipGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+    ctx.fillStyle = tipGrad;
+    ctx.beginPath();
+    ctx.arc(drawW * 0.44, -drawH * 0.62, 11 * boost, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (tankId === 'phoenix') {
+    // Flickering muzzle flame jet & rear booster thruster plume
+    const fl1 = 0.8 + Math.sin(t * 24) * 0.22;
+    const fl2 = 0.8 + Math.cos(t * 29) * 0.2;
+
+    // Muzzle pilot flame
+    const mx = drawW * 0.48;
+    const my = -drawH * 0.66;
+    const mGrad = ctx.createRadialGradient(mx + 4, my, 1, mx + 6, my, 15 * fl1 * boost);
+    mGrad.addColorStop(0, 'rgba(254, 249, 195, 0.95)');
+    mGrad.addColorStop(0.45, 'rgba(249, 115, 22, 0.78)');
+    mGrad.addColorStop(1, 'rgba(220, 38, 38, 0)');
+    ctx.fillStyle = mGrad;
+    ctx.beginPath();
+    ctx.ellipse(mx + 6 * fl1, my, 14 * fl1 * boost, 6.5 * fl2, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Rear jet flare
+    const rx = -drawW * 0.36;
+    const ry = -drawH * 0.62;
+    const rGrad = ctx.createRadialGradient(rx, ry, 1, rx - 5, ry, 12 * fl2 * boost);
+    rGrad.addColorStop(0, 'rgba(254, 240, 138, 0.85)');
+    rGrad.addColorStop(0.55, 'rgba(249, 115, 22, 0.55)');
+    rGrad.addColorStop(1, 'rgba(239, 68, 68, 0)');
+    ctx.fillStyle = rGrad;
+    ctx.beginPath();
+    ctx.ellipse(rx - 4 * fl2, ry, 11 * fl2 * boost, 5.5, -0.2, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (tankId === 'gauss') {
+    // Pulsing cyan-violet coilgun orb at muzzle tip
+    const pulse = 0.78 + Math.sin(t * 7) * 0.22;
+    const gx = drawW * 0.44;
+    const gy = -drawH * 0.66;
+    const gGrad = ctx.createRadialGradient(gx, gy, 1, gx, gy, 14 * pulse * boost);
+    gGrad.addColorStop(0, 'rgba(255, 255, 255, 0.9)');
+    gGrad.addColorStop(0.38, 'rgba(103, 232, 249, 0.62)');
+    gGrad.addColorStop(0.75, 'rgba(168, 85, 247, 0.32)');
+    gGrad.addColorStop(1, 'rgba(168, 85, 247, 0)');
+    ctx.fillStyle = gGrad;
+    ctx.beginPath();
+    ctx.arc(gx, gy, 14 * pulse * boost, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (tankId === 'cyclone') {
+    // Rotating top turbine wind shimmer
+    const spin = t * 8;
+    ctx.strokeStyle = `rgba(226, 232, 240, ${isActive ? 0.5 : 0.3})`;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.ellipse(0, -drawH * 0.88, 17, 4.2, 0, spin, spin + Math.PI * 1.45);
+    ctx.stroke();
+  } else if (tankId === 'aquila') {
+    // Radar dish pulse sweep arc
+    const sweep = (t * 2.4) % 1;
+    ctx.strokeStyle = `rgba(190, 242, 100, ${(1 - sweep) * 0.6})`;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(-drawW * 0.08, -drawH * 0.78, 5 + sweep * 14, -Math.PI * 0.45, Math.PI * 0.1);
+    ctx.stroke();
+  } else if (tankId === 'spectre') {
+    // Stealth emerald HUD glow glint
+    const pulse = 0.35 + Math.sin(t * 5) * 0.25;
+    ctx.fillStyle = `rgba(52, 211, 153, ${pulse})`;
+    ctx.beginPath();
+    ctx.arc(-drawW * 0.14, -drawH * 0.82, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (tankId === 'venom' || tankId === 'gecko') {
+    // Subtle toxic acid shimmer orb near launcher pod when active
+    if (isActive) {
+      const pulse = 0.5 + Math.sin(t * 6) * 0.3;
+      ctx.fillStyle = `rgba(132, 204, 22, ${pulse * 0.45})`;
+      ctx.beginPath();
+      ctx.arc(drawW * 0.12, -drawH * 0.72, 6.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  ctx.restore();
 }

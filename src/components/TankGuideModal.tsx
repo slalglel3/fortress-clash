@@ -118,7 +118,8 @@ export function TankGuideModal({ onClose }: { onClose: () => void }) {
                 </div>
                 {tank.weapons.map((w) => (
                   <div key={w.slot} style={{ fontSize: '11px', color: '#e2e8f0', background: 'rgba(15,23,42,0.6)', padding: '5px 8px', borderRadius: '8px' }}>
-                    <b style={{ color: w.color }}>[{w.slot}번탄] {w.name}</b> (DMG {w.damage}, 반경 {w.explosionRadius})
+                    <b style={{ color: w.color }}>[{w.slot}번탄] {w.name}</b> (DMG {w.damage}
+                    {w.projectileCount > 1 ? `×${w.projectileCount}` : ''}, 반경 {w.explosionRadius}, 딜레이 {w.delayCost})
                     <div style={{ color: '#94a3b8', marginTop: '1px' }}>{w.description}</div>
                   </div>
                 ))}

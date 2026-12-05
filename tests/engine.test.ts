@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { computeAiTurnPlan } from '../src/engine/ai.js';
 import { FortressMatch } from '../src/engine/gameEngine.js';
-import { simulateProjectileFlight } from '../src/engine/physics.js';
+import { buildProjectileSeeds, simulateProjectileFlight } from '../src/engine/physics.js';
 import { SLOT_COLORS, TANK_LIST, TANKS } from '../src/engine/tanks.js';
 import { TerrainMask } from '../src/engine/terrain.js';
 import type { CombatantConfig, MapId } from '../src/engine/types.js';
@@ -241,5 +241,80 @@ describe('FortressMatch Combat, Weapons & Items', () => {
     expect(resLow.power).toBe(1);
     const travel = Math.hypot(resLow.impacts[0].x - shooter.x, resLow.impacts[0].y - shooter.y);
     expect(travel).toBeLessThan(90);
+  });
+
+  it('ensures tactical tradeoffs between weapon 1 and 2 across all 12 tanks', () => {
+    for (const tank of TANK_LIST) {
+      const [w1, w2] = tank.weapons;
+      expect(w2.special).not.toBe('none');
+      const total1 = w1.damage * w1.projectileCount;
+      const total2 = w2.damage * w2.projectileCount;
+      if (w2.special === 'crossover' || w2.special === 'gatling_rain') {
+        expect(total2).toBeGreaterThan(total1);
+        expect(w2.explosionRadius).toBeLessThan(w1.explosionRadius);
+        expect(w2.spreadAngleDeg).toBeGreaterThanOrEqual(4.8);
+      } else {
+        expect(total1).toBeGreaterThan(total2);
+      }
+    }
+  });
+
+  it('executes crossover flight, emp chain spark, and non-stacking hazard ticks', () => {
+    const match = new FortressMatch({
+      seed: 2026,
+      mapId: 'volcano',
+      teamMode: 'ffa',
+      combatants: [
+        { slotIndex: 0, id: 'g', name: 'Grizzly', kind: 'human', aiDifficulty: 'normal', tankId: 'grizzly', team: 0, color: '#f97316' },
+        { slotIndex: 1, id: 'b', name: 'Bolt', kind: 'ai', aiDifficulty: 'normal', tankId: 'bolt', team: 1, color: '#eab308' },
+        { slotIndex: 2, id: 's', name: 'Spectre', kind: 'ai', aiDifficulty: 'normal', tankId: 'spectre', team: 2, color: '#94a3b8' },
+      ],
+    });
+
+    // 1) Grizzly crossover generates 3 shells with [-1, 0, 1] crossSigns whose paths cross mid-flight
+    const grizzly = match.combatants[0];
+    grizzly.x = 500;
+    grizzly.y = 280;
+    const seeds = buildProjectileSeeds(grizzly, 2, 70, 50, 1, null, 1);
+    expect(seeds).toHaveLength(3);
+    expect(seeds.map((s) => s.crossSign)).toEqual([-1, 0, 1]);
+    expect(TANKS.grizzly.weapons[1].special).toBe('crossover');
+    const paths = seeds.map((s) => simulateProjectileFlight(s, match.terrain, match.combatants, 0, false).path);
+    const minLen = Math.min(paths[0].length, paths[2].length);
+    expect(minLen).toBeGreaterThan(60);
+    // At t = 0.25s (step 15) shell 0 & 2 diverge; after crossover (~0.75s = step 45 -> step 60 = 1.0s) their Y-order flips!
+    const earlyDiff = paths[0][15].y - paths[2][15].y;
+    const laterDiff = paths[0][58].y - paths[2][58].y;
+    expect(earlyDiff * laterDiff).toBeLessThan(0);
+
+    // 2) EMP chain sparks from primary victim to nearby enemy within 220px
+    const bolt = match.combatants[1];
+    const victimA = match.combatants[0];
+    const victimB = match.combatants[2];
+    victimA.x = 900;
+    victimA.y = match.terrain.findSurfaceBelow(900, 120) ?? 500;
+    victimB.x = 1040;
+    victimB.y = match.terrain.findSurfaceBelow(1040, 120) ?? 500;
+    const empSeed = buildProjectileSeeds(bolt, 2, 10, 45, 1, null, 2)[0];
+    empSeed.x = victimA.x;
+    empSeed.y = victimA.y - 16;
+    empSeed.vx = 10;
+    empSeed.vy = 0;
+    const empFlight = simulateProjectileFlight(empSeed, match.terrain, match.combatants, 0, false);
+    expect(empFlight.impact.damageEvents.length).toBeGreaterThanOrEqual(2);
+    const chainedEvent = empFlight.impact.damageEvents.find((e) => e.targetSlotIndex === victimB.slotIndex);
+    expect(chainedEvent).toBeDefined();
+    expect(chainedEvent!.delayPenalty).toBe(115);
+
+    // 3) Overlapping hazards apply only the single strongest tick per tank per turn
+    const hpBefore = victimA.hp;
+    match.hazards.push(
+      { id: 'h1', x: victimA.x, y: victimA.y - 14, radius: 50, damagePerTurn: 55, turnsRemaining: 2, ownerSlotIndex: 1, color: '#22c55e' },
+      { id: 'h2', x: victimA.x + 4, y: victimA.y - 14, radius: 50, damagePerTurn: 55, turnsRemaining: 2, ownerSlotIndex: 1, color: '#22c55e' },
+    );
+    match.activeSlotIndex = victimB.slotIndex;
+    match.phase = 'aiming';
+    match.passTurn(victimB.slotIndex);
+    expect(hpBefore - victimA.hp).toBe(55);
   });
 });

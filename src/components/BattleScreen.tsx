@@ -784,7 +784,10 @@ export function BattleScreen({
                   <span style={{ fontSize: '11px', fontWeight: 800, color: '#fff', whiteSpace: 'nowrap' }}>
                     {w.slot}.{w.shortName}
                   </span>
-                  <span style={{ fontSize: '9px', color: '#cbd5e1' }}>DMG {w.damage}</span>
+                  <span style={{ fontSize: '9px', color: '#cbd5e1', whiteSpace: 'nowrap' }}>
+                    DMG {w.damage}
+                    {w.projectileCount > 1 ? `×${w.projectileCount}` : ''}
+                  </span>
                 </button>
               );
             })}

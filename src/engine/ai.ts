@@ -88,30 +88,50 @@ export function computeAiTurnPlan(match: FortressMatch, slotIndex: number): AiTu
       aimAngleDeg: angle,
     };
     const seeds = buildProjectileSeeds(tempShooter, weaponSlot, power, angle, facing, null, match.turnNumber);
-    const seed = seeds[0];
-    const { impact } = simulateProjectileFlight(seed, match.terrain, match.combatants, match.wind, match.suddenDeath);
+    const repSeed = seeds[Math.floor(seeds.length / 2)];
+    const { impact } = simulateProjectileFlight(repSeed, match.terrain, match.combatants, match.wind, match.suddenDeath);
 
     if (impact.outOfBounds) return { score: -9999, distToTarget: 9999 };
 
+    // Estimate multi-projectile coverage: spread weapons hit fewer than 100% of shells at long range
+    const hitFactor =
+      seeds.length <= 1
+        ? 1
+        : repSeed.special === 'crossover' || repSeed.special === 'gatling_rain'
+          ? 1 + (seeds.length - 1) * 0.46
+          : 1 + (seeds.length - 1) * 0.62;
+
     // Avoid self-damage unless desperate
-    const selfDamage = impact.damageEvents
-      .filter((d) => d.targetSlotIndex === ai.slotIndex)
-      .reduce((s, d) => s + d.damage, 0);
-    const allyDamage = impact.damageEvents
-      .filter((d) => {
-        const c = match.combatants.find((m) => m.slotIndex === d.targetSlotIndex);
-        return c && c.team === ai.team && c.slotIndex !== ai.slotIndex;
-      })
-      .reduce((s, d) => s + d.damage, 0);
-    const enemyDamage = impact.damageEvents
-      .filter((d) => {
-        const c = match.combatants.find((m) => m.slotIndex === d.targetSlotIndex);
-        return c && c.team !== ai.team;
-      })
-      .reduce((s, d) => s + d.damage * (d.killed ? 1.5 : 1), 0);
+    const selfDamage =
+      impact.damageEvents.filter((d) => d.targetSlotIndex === ai.slotIndex).reduce((s, d) => s + d.damage, 0) *
+      hitFactor;
+    const allyDamage =
+      impact.damageEvents
+        .filter((d) => {
+          const c = match.combatants.find((m) => m.slotIndex === d.targetSlotIndex);
+          return c && c.team === ai.team && c.slotIndex !== ai.slotIndex;
+        })
+        .reduce((s, d) => s + d.damage, 0) * hitFactor;
+
+    let enemyDamage = 0;
+    let tacticalBonus = 0;
+    for (const d of impact.damageEvents) {
+      const c = match.combatants.find((m) => m.slotIndex === d.targetSlotIndex);
+      if (!c || c.team === ai.team) continue;
+      enemyDamage += d.damage * hitFactor * (d.killed ? 1.5 : 1);
+      if (d.delayPenalty) {
+        tacticalBonus += d.delayPenalty * 0.45;
+      }
+      if (repSeed.special === 'seismic' || repSeed.special === 'gravity') {
+        tacticalBonus += 38;
+      }
+    }
+    if (impact.hazardCreated && enemyDamage > 0) {
+      tacticalBonus += impact.hazardCreated.damagePerTurn * 1.4;
+    }
 
     const distToTarget = Math.hypot(impact.x - target.x, impact.y - (target.y - 14));
-    const score = enemyDamage * 3.0 - selfDamage * 4.0 - allyDamage * 3.5 - distToTarget * 0.9;
+    const score = enemyDamage * 3.0 + tacticalBonus - selfDamage * 4.0 - allyDamage * 3.5 - distToTarget * 0.9;
     return { score, distToTarget };
   };
 

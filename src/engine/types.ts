@@ -25,6 +25,7 @@ export type TeamMode = 'ffa' | 'teams2' | 'teams3' | 'teams4';
 export type WeaponSpecial =
   | 'none'
   | 'ap'
+  | 'crossover'
   | 'homing'
   | 'hazard'
   | 'orbital'
@@ -185,6 +186,8 @@ export interface ProjectileSeed {
   color: string;
   trailColor: string;
   launchDelaySec: number;
+  crossSign?: -1 | 0 | 1;
+  launchSpeed?: number;
 }
 
 export interface ProjectileImpact {

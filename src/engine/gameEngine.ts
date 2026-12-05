@@ -391,26 +391,36 @@ export class FortressMatch {
   }
 
   private tickHazards(): void {
-    const remaining: HazardZone[] = [];
-    for (const h of this.hazards) {
-      for (const c of this.combatants) {
-        if (!c.alive) continue;
+    // Apply at most one (the strongest) overlapping hazard per tank per turn so multi-pod hits cover area instead of stacking bursts
+    for (const c of this.combatants) {
+      if (!c.alive) continue;
+      let strongestHazard: HazardZone | null = null;
+      for (const h of this.hazards) {
         if (Math.hypot(c.x - h.x, c.y - 14 - h.y) <= h.radius + 14) {
-          const dmg = Math.min(c.hp, h.damagePerTurn);
-          c.hp = Math.max(0, c.hp - h.damagePerTurn);
-          const owner = this.combatants.find((o) => o.slotIndex === h.ownerSlotIndex);
-          if (owner && owner.team !== c.team) {
-            owner.damageDealt += dmg;
-          }
-          if (c.hp <= 0) {
-            c.alive = false;
-            c.deathReason = 'hp';
-            if (owner && owner.team !== c.team) {
-              owner.kills += 1;
-            }
+          if (!strongestHazard || h.damagePerTurn > strongestHazard.damagePerTurn) {
+            strongestHazard = h;
           }
         }
       }
+      if (!strongestHazard) continue;
+
+      const dmg = Math.min(c.hp, strongestHazard.damagePerTurn);
+      c.hp = Math.max(0, c.hp - strongestHazard.damagePerTurn);
+      const owner = this.combatants.find((o) => o.slotIndex === strongestHazard!.ownerSlotIndex);
+      if (owner && owner.team !== c.team) {
+        owner.damageDealt += dmg;
+      }
+      if (c.hp <= 0) {
+        c.alive = false;
+        c.deathReason = 'hp';
+        if (owner && owner.team !== c.team) {
+          owner.kills += 1;
+        }
+      }
+    }
+
+    const remaining: HazardZone[] = [];
+    for (const h of this.hazards) {
       if (h.turnsRemaining > 1) {
         remaining.push({ ...h, turnsRemaining: h.turnsRemaining - 1 });
       }

@@ -72,10 +72,14 @@ export function buildProjectileSeeds(
       const effAngle = Math.max(3, Math.min(88, angleDeg + spreadOffset));
       const rad = getWorldAimRad(facing, effAngle);
       const speedMul =
-        count > 1 && !weapon.sequentialBurst
-          ? weapon.speedMultiplier * (1 + (i - centerIdx) * 0.03)
-          : weapon.speedMultiplier;
+        weapon.special === 'gatling_rain'
+          ? weapon.speedMultiplier * (1 + (i % 2 === 0 ? 1 : -1) * 0.035 + (i - centerIdx) * 0.015)
+          : count > 1 && !weapon.sequentialBurst && weapon.special !== 'crossover'
+            ? weapon.speedMultiplier * (1 + (i - centerIdx) * 0.03)
+            : weapon.speedMultiplier;
       const speed = (MIN_LAUNCH_SPEED + (clampedPower / 100) * (MAX_LAUNCH_SPEED - MIN_LAUNCH_SPEED)) * speedMul;
+      const crossSign: -1 | 0 | 1 | undefined =
+        weapon.special === 'crossover' ? (i < centerIdx ? -1 : i > centerIdx ? 1 : 0) : undefined;
 
       const pivotX = shooter.x + facing * tankDef.barrelPivotOffset.x;
       const pivotY = shooter.y + tankDef.barrelPivotOffset.y;
@@ -103,6 +107,8 @@ export function buildProjectileSeeds(
         color: isTeleport ? '#38bdf8' : weapon.color,
         trailColor: isTeleport ? 'rgba(56, 189, 248, 0.85)' : weapon.trailColor,
         launchDelaySec: burstDelay + seqDelay,
+        crossSign,
+        launchSpeed: speed,
       });
     }
   }
@@ -129,6 +135,10 @@ export function simulateProjectileFlight(
   const path: ProjectilePathPoint[] = [{ t: 0, x, y, active: true }];
 
   const maxSteps = Math.floor(MAX_FLIGHT_SEC / SIM_DT);
+  const initFacing: 1 | -1 = seed.vx >= 0 ? 1 : -1;
+  let apPenetrating = false;
+  let apPenetratedPx = 0;
+  let apWallCleared = false;
   let hitX = x;
   let hitY = y;
   let outOfBounds = false;
@@ -136,6 +146,19 @@ export function simulateProjectileFlight(
 
   for (let step = 1; step <= maxSteps; step++) {
     const t = step * SIM_DT;
+
+    // Squid-style crossover flight: outer shells oscillate smoothly across center path
+    if (seed.special === 'crossover' && seed.crossSign && seed.launchSpeed) {
+      const curSpd = Math.hypot(vx, vy);
+      if (curSpd > 1) {
+        const omega = 4.2;
+        const ampAccel = initFacing * seed.crossSign * seed.launchSpeed * 0.1305 * omega * Math.sin(omega * t);
+        const nx = -vy / curSpd;
+        const ny = vx / curSpd;
+        vx += nx * ampAccel * SIM_DT;
+        vy += ny * ampAccel * SIM_DT;
+      }
+    }
 
     // Homing guidance activates gently after apex (vy > 10)
     if (seed.special === 'homing' && vy > 10) {
@@ -181,11 +204,26 @@ export function simulateProjectileFlight(
         break;
       }
 
-      if (y >= 0 && terrain.isSolidWorld(x, y)) {
-        hitX = x;
-        hitY = y;
-        hit = true;
-        break;
+      const solidHere = y >= 0 && terrain.isSolidWorld(x, y);
+      if (solidHere) {
+        if (seed.special === 'ap' && !apWallCleared) {
+          apPenetrating = true;
+          apPenetratedPx += Math.hypot(vx, vy) * (SIM_DT * 0.5);
+          if (apPenetratedPx >= 18) {
+            hitX = x;
+            hitY = y;
+            hit = true;
+            break;
+          }
+        } else {
+          hitX = x;
+          hitY = y;
+          hit = true;
+          break;
+        }
+      } else if (apPenetrating) {
+        apPenetrating = false;
+        apWallCleared = true;
       }
 
       // Check direct hit against alive tank bodies (skip shooter during first 0.08s)
@@ -276,31 +314,44 @@ function computeImpactResult(
     const effRadius =
       seed.explosionRadius +
       def.bodyRadius +
-      (seed.special === 'gravity' ? 56 : seed.special === 'emp_chain' ? 22 : seed.special === 'seismic' ? 14 : 6);
+      (seed.special === 'gravity'
+        ? 38
+        : seed.special === 'emp_chain'
+          ? 24
+          : seed.special === 'seismic'
+            ? 16
+            : seed.special === 'ap'
+              ? 10
+              : 6);
     let dist = Math.hypot(tx - hitX, ty - hitY);
 
-    // Orbital laser also hits anyone in the vertical column above impact
-    if (seed.special === 'orbital' && ty <= hitY && Math.abs(tx - hitX) <= seed.explosionRadius * 0.72 + def.bodyRadius) {
+    // Orbital laser pierces targets along the vertical beam column above or below impact
+    if (
+      seed.special === 'orbital' &&
+      ty <= hitY + 220 &&
+      Math.abs(tx - hitX) <= seed.explosionRadius * 0.72 + def.bodyRadius
+    ) {
       dist = Math.min(dist, Math.abs(tx - hitX));
     }
 
     if (dist > effRadius) continue;
 
-    const ratio = dist <= 12 ? 1.0 : Math.max(0.22, 1 - (dist - 12) / Math.max(1, effRadius - 12));
+    const minRatio = seed.special === 'ap' ? 0.5 : 0.22;
+    const ratio = dist <= 12 ? 1.0 : Math.max(minRatio, 1 - (dist - 12) / Math.max(1, effRadius - 12));
     const dmg = Math.max(12, Math.round(seed.damage * ratio * damageMultiplier));
 
     let knockbackX = 0;
     let knockbackY = 0;
     if (seed.special === 'gravity') {
       const dx = hitX - tx;
-      const pull = Math.min(48, Math.abs(dx) * 0.65 + 16);
+      const pull = Math.min(68, Math.abs(dx) * 0.78 + 20);
       knockbackX = Math.sign(dx) * pull;
-      knockbackY = -12;
+      knockbackY = -14;
     } else if (seed.special === 'seismic') {
       const dx = tx - hitX;
       const dir = dx === 0 ? (target.slotIndex % 2 === 0 ? 1 : -1) : Math.sign(dx);
-      knockbackX = dir * Math.round(32 * ratio);
-      knockbackY = -Math.round(16 * ratio);
+      knockbackX = dir * Math.round(42 * ratio);
+      knockbackY = -Math.round(20 * ratio);
     } else {
       const dx = tx - hitX;
       const dir = dx === 0 ? (target.slotIndex % 2 === 0 ? 1 : -1) : Math.sign(dx);
@@ -308,7 +359,7 @@ function computeImpactResult(
       knockbackY = -Math.round(8 * ratio);
     }
 
-    const delayPenalty = seed.special === 'emp_chain' ? Math.round(135 * ratio) : undefined;
+    const delayPenalty = seed.special === 'emp_chain' ? Math.round(205 * ratio) : undefined;
     const willDie = target.hp - dmg <= 0;
     damageEvents.push({
       targetSlotIndex: target.slotIndex,
@@ -321,17 +372,52 @@ function computeImpactResult(
     });
   }
 
+  // EMP chain spark arcs to the nearest unhit enemy within 220px of the primary victim
+  if (seed.special === 'emp_chain' && damageEvents.length > 0) {
+    const owner = combatants.find((c) => c.slotIndex === seed.ownerSlotIndex);
+    const primaryTarget = combatants.find((c) => c.slotIndex === damageEvents[0].targetSlotIndex);
+    const hitSlots = new Set(damageEvents.map((d) => d.targetSlotIndex));
+    if (primaryTarget) {
+      let bestChain: CombatantState | null = null;
+      let bestChainDist = 220;
+      for (const c of combatants) {
+        if (!c.alive || hitSlots.has(c.slotIndex)) continue;
+        if (owner && c.team === owner.team && c.slotIndex !== owner.slotIndex) continue;
+        if (c.slotIndex === seed.ownerSlotIndex) continue;
+        const d = Math.hypot(c.x - primaryTarget.x, c.y - primaryTarget.y);
+        if (d < bestChainDist) {
+          bestChainDist = d;
+          bestChain = c;
+        }
+      }
+      if (bestChain) {
+        const chainDmg = Math.round(55 * damageMultiplier);
+        const chainWillDie = bestChain.hp - chainDmg <= 0;
+        damageEvents.push({
+          targetSlotIndex: bestChain.slotIndex,
+          damage: chainDmg,
+          knockbackX: 0,
+          knockbackY: -4,
+          delayPenalty: 115,
+          killed: chainWillDie,
+          deathReason: chainWillDie ? 'hp' : undefined,
+        });
+      }
+    }
+  }
+
   let hazardCreated: HazardZone | undefined;
   if (seed.special === 'hazard' || seed.special === 'napalm') {
+    const isNapalm = seed.special === 'napalm';
     hazardCreated = {
       id: `haz_${seed.id}`,
       x: hitX,
       y: hitY,
-      radius: Math.round(seed.explosionRadius * 1.15),
-      damagePerTurn: Math.round((seed.special === 'napalm' ? 82 : 75) * damageMultiplier),
+      radius: Math.round(seed.explosionRadius * (isNapalm ? 1.24 : 1.2)),
+      damagePerTurn: Math.round((isNapalm ? 85 : 55) * damageMultiplier),
       turnsRemaining: 3,
       ownerSlotIndex: seed.ownerSlotIndex,
-      color: seed.special === 'napalm' ? '#f97316' : '#22c55e',
+      color: isNapalm ? '#f97316' : '#22c55e',
     };
   }
 

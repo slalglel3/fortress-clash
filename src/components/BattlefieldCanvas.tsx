@@ -221,10 +221,12 @@ export function BattlefieldCanvas({
     terrainCanvas: HTMLCanvasElement | null;
     syncedCraterCount: number;
     preAnimMask: TerrainMask | null;
+    animMask: TerrainMask | null;
     visualCombatants: CombatantState[];
     visualHazards: HazardZone[];
     animResolutionId: string | null;
     animTimeSec: number;
+    impactClearAtMs: number;
     animShooterSlotIndex: number | null;
     animProjectiles: ActiveAnimProjectile[];
     particles: Particle[];
@@ -248,10 +250,12 @@ export function BattlefieldCanvas({
     terrainCanvas: null,
     syncedCraterCount: 0,
     preAnimMask: null,
+    animMask: null,
     visualCombatants: [],
     visualHazards: [],
     animResolutionId: null,
     animTimeSec: 0,
+    impactClearAtMs: 0,
     animShooterSlotIndex: null,
     animProjectiles: [],
     particles: [],
@@ -288,10 +292,12 @@ export function BattlefieldCanvas({
       w.terrainCanvas = buildOffscreenTerrain(mask);
       w.syncedCraterCount = snapshot.craters.length;
       w.preAnimMask = mask.clone();
+      w.animMask = null;
       w.visualCombatants = snapshot.combatants.map((c) => ({ ...c }));
       w.visualHazards = snapshot.hazards.map((h) => ({ ...h }));
       w.animResolutionId = null;
       w.animShooterSlotIndex = null;
+      w.impactClearAtMs = 0;
       w.animProjectiles = [];
       w.particles = [];
       w.fireballs = [];
@@ -352,7 +358,22 @@ export function BattlefieldCanvas({
           }
         }
       }
-      w.visualCombatants = snapshot.combatants.map((c) => ({ ...c }));
+      const mapHeight = MAPS[snapshot.mapId].height;
+      w.visualCombatants = snapshot.combatants.map((c) => {
+        const prev = w.visualCombatants.find((v) => v.slotIndex === c.slotIndex);
+        if (!prev) return { ...c };
+        const isDropping = c.y - prev.y > 6;
+        const isBungeeFalling = prev.alive && !c.alive && c.deathReason === 'bungee' && prev.y < mapHeight - 6;
+        if (isDropping || isBungeeFalling) {
+          return {
+            ...c,
+            y: prev.y,
+            vy: prev.vy,
+            alive: isBungeeFalling ? true : c.alive,
+          };
+        }
+        return { ...c };
+      });
       w.visualHazards = snapshot.hazards.map((h) => ({ ...h }));
     }
   }, [snapshot, pendingResolution]);
@@ -367,7 +388,9 @@ export function BattlefieldCanvas({
     w.animResolutionId = resKey;
     w.animShooterSlotIndex = pendingResolution.shooterSlotIndex;
     w.animTimeSec = 0;
+    w.impactClearAtMs = 0;
     w.impactFocus = null;
+    w.animMask = (w.preAnimMask ?? new TerrainMask(snapshot.mapId, snapshot.seed)).clone();
 
     if (pendingResolution.projectiles.length === 0) {
       w.animProjectiles = [];
@@ -580,7 +603,6 @@ export function BattlefieldCanvas({
   useEffect(() => {
     let rafId = 0;
     let lastTs = performance.now();
-    let completionScheduled = false;
 
     const spawnExplosionVfx = (imp: ProjectileImpact, seed: ProjectileSeed, nowMs: number) => {
       const w = worldRef.current;
@@ -602,7 +624,7 @@ export function BattlefieldCanvas({
         return;
       }
 
-      w.impactFocus = { x: imp.x, y: imp.y, untilMs: nowMs + 1500 };
+      w.impactFocus = { x: imp.x, y: imp.y, untilMs: nowMs + 2200 };
 
       if (seed.isTeleport && imp.teleportedSlot) {
         const target = w.visualCombatants.find((c) => c.slotIndex === imp.teleportedSlot!.slotIndex);
@@ -648,6 +670,7 @@ export function BattlefieldCanvas({
       if (w.terrainCanvas) {
         for (const c of imp.craters) {
           carveCraterOnCanvas(w.terrainCanvas, c, stateRef.current.snapshot.mapId);
+          w.animMask?.carveCrater(c);
         }
       }
 
@@ -684,16 +707,25 @@ export function BattlefieldCanvas({
               life: 1.6,
               maxLife: 1.6,
             });
-          } else if (dmg.delayPenalty && dmg.delayPenalty > 0) {
-            w.floatingTexts.push({
-              x: target.x,
-              y: target.y - 72,
-              vy: -42,
-              text: `EMP 지연 +${dmg.delayPenalty}`,
-              color: '#67e8f9',
-              life: 1.45,
-              maxLife: 1.45,
-            });
+          } else {
+            const nx = Math.max(20, Math.min(MAPS[stateRef.current.snapshot.mapId].width - 20, target.x + dmg.knockbackX));
+            if (!w.animMask || !w.animMask.isSolidWorld(nx, target.y - 16)) {
+              target.x = nx;
+            }
+            if (dmg.knockbackY < 0) {
+              target.vy = Math.min(target.vy || 0, dmg.knockbackY * 14);
+            }
+            if (dmg.delayPenalty && dmg.delayPenalty > 0) {
+              w.floatingTexts.push({
+                x: target.x,
+                y: target.y - 72,
+                vy: -42,
+                text: `EMP 지연 +${dmg.delayPenalty}`,
+                color: '#67e8f9',
+                life: 1.45,
+                maxLife: 1.45,
+              });
+            }
           }
         }
         w.floatingTexts.push({
@@ -745,12 +777,13 @@ export function BattlefieldCanvas({
       // Advance active projectile animation
       let focusX: number | null = null;
       let focusY: number | null = null;
+      let allImpacted = false;
 
       if (w.animResolutionId && w.animProjectiles.length > 0) {
         if (now >= w.hitstopUntilMs) {
           w.animTimeSec += dt;
         }
-        let allImpacted = true;
+        allImpacted = true;
 
         for (const ap of w.animProjectiles) {
           const localT = w.animTimeSec - ap.seed.launchDelaySec;
@@ -780,37 +813,111 @@ export function BattlefieldCanvas({
             spawnFlightTrailParticle(w.particles, ap.seed, px, py);
           }
         }
+      }
 
-        if (allImpacted && !completionScheduled) {
-          completionScheduled = true;
-          // Hold dramatic impact view for 1.45s so player sees explosion, craters & damage before turn changes!
-          window.setTimeout(() => {
-            for (const realC of stateRef.current.snapshot.combatants) {
-              const vc = w.visualCombatants.find((v) => v.slotIndex === realC.slotIndex);
-              if (vc && vc.alive && !realC.alive && realC.deathReason === 'bungee') {
-                w.floatingTexts.push({
-                  x: vc.x,
-                  y: mapDef.height - 80,
-                  vy: -50,
-                  text: '번지 KO!',
-                  color: '#fb7185',
-                  life: 1.5,
-                  maxLife: 1.5,
+      // Real-time gravity fall for tanks whose ground collapsed or who stepped off cliffs
+      const activeMask = w.animResolutionId ? w.animMask : w.preAnimMask;
+      let anyFalling = false;
+      let fallingFocus: { x: number; y: number } | null = null;
+
+      for (const vc of w.visualCombatants) {
+        if (!vc.alive) continue;
+        const realC = snap.combatants.find((r) => r.slotIndex === vc.slotIndex);
+        let targetY: number | null = null;
+        if (w.animResolutionId && activeMask) {
+          const surface = activeMask.findSurfaceBelow(vc.x, Math.max(0, vc.y - 6));
+          targetY = surface !== null ? surface : mapDef.height + 32;
+        } else if (realC) {
+          targetY = realC.alive ? realC.y : realC.deathReason === 'bungee' ? mapDef.height + 32 : null;
+        }
+
+        if (targetY !== null && (vc.y < targetY - 1.5 || (vc.vy ?? 0) < 0)) {
+          anyFalling = true;
+          fallingFocus = { x: vc.x, y: vc.y };
+          vc.vy = Math.min(920, (vc.vy || 0) + 640 * dt);
+          vc.y += vc.vy * dt;
+          vc.slopeDeg *= Math.max(0, 1 - dt * 5);
+
+          if (vc.y >= targetY) {
+            const impactSpeed = vc.vy;
+            vc.y = targetY;
+            vc.vy = 0;
+            if (targetY >= mapDef.height - 8) {
+              vc.alive = false;
+              sound.playExplosion(0.65);
+              w.floatingTexts.push({
+                x: vc.x,
+                y: mapDef.height - 80,
+                vy: -50,
+                text: '번지 KO!',
+                color: '#fb7185',
+                life: 1.5,
+                maxLife: 1.5,
+              });
+              for (let k = 0; k < 12; k++) {
+                w.particles.push({
+                  x: vc.x + (Math.random() - 0.5) * 32,
+                  y: mapDef.height - 16,
+                  vx: (Math.random() - 0.5) * 140,
+                  vy: -90 - Math.random() * 160,
+                  radius: 4 + Math.random() * 4,
+                  color: '#7dd3fc',
+                  alpha: 0.9,
+                  life: 0.55,
+                  maxLife: 0.55,
+                  gravity: 340,
+                  kind: 'spark',
                 });
               }
+            } else {
+              if (activeMask) {
+                vc.slopeDeg = activeMask.computeSlopeDeg(vc.x, vc.y);
+              }
+              if (impactSpeed > 130) {
+                w.shakeTrauma = Math.min(1, w.shakeTrauma + 0.16);
+                const mot = w.tankMotion.get(vc.slotIndex) ?? { wheelPhase: 0, moveActivity: 0 };
+                mot.moveActivity = 1.0;
+                w.tankMotion.set(vc.slotIndex, mot);
+                for (let k = 0; k < 8; k++) {
+                  w.particles.push({
+                    x: vc.x + (Math.random() - 0.5) * 34,
+                    y: vc.y - 2,
+                    vx: (Math.random() - 0.5) * 110,
+                    vy: -25 - Math.random() * 55,
+                    radius: 3.5 + Math.random() * 3.5,
+                    color: mapDef.id === 'volcano' ? '#78716c' : 'rgba(203, 213, 225, 0.8)',
+                    alpha: 0.7,
+                    life: 0.45,
+                    maxLife: 0.45,
+                    gravity: 80,
+                    kind: 'smoke',
+                  });
+                }
+              }
             }
-            w.visualCombatants = stateRef.current.snapshot.combatants.map((c) => ({ ...c }));
-            w.visualHazards = stateRef.current.snapshot.hazards.map((h) => ({ ...h }));
-            completionScheduled = false;
-            w.animResolutionId = null;
-            w.animShooterSlotIndex = null;
-            w.animProjectiles = [];
-            w.impactFocus = null;
-            stateRef.current.onAnimationComplete();
-          }, 1450);
+          }
         }
-      } else {
-        completionScheduled = false;
+      }
+
+      if (w.animResolutionId && w.animProjectiles.length > 0 && allImpacted) {
+        if (w.impactClearAtMs === 0) {
+          w.impactClearAtMs = now + 1300;
+        }
+        if (anyFalling) {
+          w.impactClearAtMs = Math.max(w.impactClearAtMs, now + 550);
+        }
+        if (!anyFalling && now >= w.impactClearAtMs) {
+          w.visualCombatants = stateRef.current.snapshot.combatants.map((c) => ({ ...c }));
+          w.visualHazards = stateRef.current.snapshot.hazards.map((h) => ({ ...h }));
+          w.syncedCraterCount = stateRef.current.snapshot.craters.length;
+          w.animResolutionId = null;
+          w.animShooterSlotIndex = null;
+          w.animProjectiles = [];
+          w.animMask = null;
+          w.impactClearAtMs = 0;
+          w.impactFocus = null;
+          stateRef.current.onAnimationComplete();
+        }
       }
 
       // Update VFX particles, fireballs, shockwaves
@@ -891,6 +998,9 @@ export function BattlefieldCanvas({
       } else if (focusX !== null && focusY !== null) {
         targetCamX = focusX;
         targetCamY = Math.max(180, Math.min(820, focusY));
+      } else if (fallingFocus !== null) {
+        targetCamX = fallingFocus.x;
+        targetCamY = Math.max(180, Math.min(860, fallingFocus.y));
       } else if (w.impactFocus && now < w.impactFocus.untilMs) {
         targetCamX = w.impactFocus.x;
         targetCamY = Math.max(180, Math.min(820, w.impactFocus.y + 20));

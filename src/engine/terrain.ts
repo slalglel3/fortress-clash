@@ -220,15 +220,58 @@ export class TerrainMask {
     wx: number,
     currentFootY: number,
     maxStepUpPx = 18,
+    climbAngleDeg = 90,
+    dir: -1 | 1 = 1,
+    stepRunPx = 4,
   ): { y: number; grounded: boolean; slopeDeg: number } {
     if (wx < 12 || wx > this.width - 12) {
       return { y: currentFootY, grounded: false, slopeDeg: 0 };
     }
-    const probeStart = Math.max(0, currentFootY - maxStepUpPx);
+    const tanMax = climbAngleDeg >= 89 ? 999 : Math.tan((climbAngleDeg * Math.PI) / 180);
+    const searchUp = Math.min(maxStepUpPx, Math.max(4, stepRunPx * tanMax + 3));
+    const probeStart = Math.max(0, currentFootY - searchUp);
+
+    // If the top of the climb search window is already inside solid rock (90+ deg wall or overhang), block immediately
+    if (this.isSolidWorld(wx, probeStart)) {
+      return { y: currentFootY, grounded: false, slopeDeg: 0 };
+    }
+
     const surfaceY = this.findSurfaceBelow(wx, probeStart);
     if (surfaceY === null) {
       return { y: currentFootY, grounded: false, slopeDeg: 0 };
     }
+
+    // Require clear air directly above the landing cell and headroom for hull
+    if (
+      (surfaceY >= this.cellSize && this.isSolidWorld(wx, surfaceY - this.cellSize)) ||
+      (surfaceY >= 10 && this.isSolidWorld(wx, surfaceY - 10))
+    ) {
+      return { y: currentFootY, grounded: false, slopeDeg: 0 };
+    }
+
+    // Uphill climb slope verification against tank's actual climbAngleDeg
+    if (climbAngleDeg < 89 && surfaceY < currentFootY) {
+      const rise = currentFootY - surfaceY;
+      // Reject multi-cell vertical jumps exceeding climb slope
+      if (rise > this.cellSize && rise > stepRunPx * tanMax + 1.5) {
+        return { y: currentFootY, grounded: false, slopeDeg: 0 };
+      }
+      // Measure true local slope across ahead look-distance (avoids 2px grid aliasing bypassing steep slopes)
+      const lookX = wx + dir * 4;
+      const lookProbeY = Math.max(0, surfaceY - 22);
+      if (this.isSolidWorld(lookX, lookProbeY)) {
+        return { y: currentFootY, grounded: false, slopeDeg: 0 };
+      }
+      const lookSurface = this.findSurfaceBelow(lookX, lookProbeY);
+      if (lookSurface !== null) {
+        const localRise = currentFootY - lookSurface;
+        const localRun = stepRunPx + 4;
+        if (localRise > localRun * tanMax + 1.5) {
+          return { y: currentFootY, grounded: false, slopeDeg: 0 };
+        }
+      }
+    }
+
     if (surfaceY <= currentFootY + 4) {
       return {
         y: surfaceY,

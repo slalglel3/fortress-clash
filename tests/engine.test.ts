@@ -317,4 +317,67 @@ describe('FortressMatch Combat, Weapons & Items', () => {
     match.passTurn(victimB.slotIndex);
     expect(hpBefore - victimA.hp).toBe(55);
   });
+
+  it('enforces tank climbAngleDeg and blocks 90+ degree walls and overhangs', () => {
+    const match = new FortressMatch({
+      seed: 1212,
+      mapId: 'sky_citadel',
+      teamMode: 'ffa',
+      combatants: [
+        { slotIndex: 0, id: 'h', name: 'Hammer', kind: 'human', aiDifficulty: 'normal', tankId: 'hammer', team: 0, color: '#38bdf8' },
+        { slotIndex: 1, id: 'k', name: 'Gecko', kind: 'human', aiDifficulty: 'normal', tankId: 'gecko', team: 1, color: '#65a30d' },
+      ],
+    });
+
+    // Clear test arena cells and carve controlled slopes: flat floor at y=600, 58deg ramp (x=420..460), 90deg vertical cliff at x=600
+    const t = match.terrain;
+    t.cells.fill(0);
+    for (let cx = 0; cx < t.cols; cx++) {
+      const wx = cx * t.cellSize;
+      let surfaceY = 600;
+      if (wx >= 420 && wx <= 460) {
+        surfaceY = 600 - Math.round((wx - 420) * Math.tan((58 * Math.PI) / 180));
+      } else if (wx > 460 && wx < 600) {
+        surfaceY = 600 - Math.round(40 * Math.tan((58 * Math.PI) / 180));
+      } else if (wx >= 600) {
+        surfaceY = 440; // 90-degree vertical wall!
+      }
+      const topCy = Math.max(0, Math.floor(surfaceY / t.cellSize));
+      for (let cy = topCy; cy < t.rows; cy++) {
+        t.cells[cy * t.cols + cx] = 1;
+      }
+    }
+
+    // 1) 58deg slope: Hammer (climbAngleDeg=44) must be blocked; Gecko (climbAngleDeg=72) must climb cleanly
+    const hammer = match.combatants[0];
+    hammer.x = 414;
+    hammer.y = 600;
+    hammer.fuel = hammer.fuelMax;
+    match.activeSlotIndex = hammer.slotIndex;
+    match.phase = 'aiming';
+    for (let i = 0; i < 12; i++) {
+      match.moveActiveTank(hammer.slotIndex, 1, 0.05);
+    }
+    expect(hammer.x).toBeLessThan(430);
+
+    const gecko = match.combatants[1];
+    gecko.x = 414;
+    gecko.y = 600;
+    gecko.fuel = gecko.fuelMax;
+    match.activeSlotIndex = gecko.slotIndex;
+    for (let i = 0; i < 20; i++) {
+      match.moveActiveTank(gecko.slotIndex, 1, 0.05);
+    }
+    expect(gecko.x).toBeGreaterThan(460);
+    expect(gecko.y).toBeLessThan(550);
+
+    // 2) 90-degree vertical wall at x=600: even Gecko (72deg) must be stopped dead before x=600
+    gecko.x = 592;
+    gecko.y = 600 - Math.round(40 * Math.tan((58 * Math.PI) / 180));
+    gecko.fuel = gecko.fuelMax;
+    for (let i = 0; i < 15; i++) {
+      match.moveActiveTank(gecko.slotIndex, 1, 0.05);
+    }
+    expect(gecko.x).toBeLessThan(600);
+  });
 });

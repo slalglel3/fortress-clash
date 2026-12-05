@@ -143,11 +143,12 @@ export class FortressMatch {
 
     const def = TANKS[tank.tankId];
     const stepDx = dir * def.moveSpeed * Math.min(0.1, Math.max(0.01, dtSec));
+    const stepRunPx = Math.abs(stepDx);
     const nextX = Math.max(24, Math.min(this.terrain.width - 24, tank.x + stepDx));
 
-    // Check ground ahead up to climb height
-    const maxClimbPx = Math.max(8, Math.abs(stepDx) * Math.tan((def.climbAngleDeg * Math.PI) / 180) + 6);
-    const probe = this.terrain.findGroundedY(nextX, tank.y, maxClimbPx);
+    // Check ground ahead respecting the tank's exact climb angle and rejecting 90+ deg walls/overhangs
+    const maxClimbPx = stepRunPx * Math.tan((def.climbAngleDeg * Math.PI) / 180) + 4;
+    const probe = this.terrain.findGroundedY(nextX, tank.y, maxClimbPx, def.climbAngleDeg, dir, stepRunPx);
 
     if (probe.grounded) {
       const movedDist = Math.hypot(nextX - tank.x, probe.y - tank.y);
@@ -158,11 +159,19 @@ export class FortressMatch {
       return true;
     }
 
-    // Check if there's an abyss/drop ahead (allow walking off cliff & settling!)
-    const dropSurface = this.terrain.findSurfaceBelow(nextX, tank.y - 2);
+    // Do not clip into walls or cave undersides when blocked uphill; only step off open ledge/cliff drops
+    if (
+      this.terrain.isSolidWorld(nextX, Math.max(0, tank.y - 4)) ||
+      this.terrain.isSolidWorld(nextX, Math.max(0, tank.y - 12))
+    ) {
+      return false;
+    }
+
+    // Check if there's an abyss/drop ahead (allow stepping off ledge & settling via gravity!)
+    const dropSurface = this.terrain.findSurfaceBelow(nextX, Math.max(0, tank.y - 2));
     if (dropSurface === null || dropSurface > tank.y) {
       tank.x = nextX;
-      tank.fuel = Math.max(0, tank.fuel - Math.abs(stepDx) * 0.45);
+      tank.fuel = Math.max(0, tank.fuel - stepRunPx * 0.45);
       this.settleCombatant(tank, undefined);
       this.checkWinner();
       return true;

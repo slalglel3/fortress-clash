@@ -972,8 +972,8 @@ export function BattleScreen({
         </div>
       </div>
 
-      {/* Game Over Victory Modal */}
-      {snapshot.phase === 'gameover' && (
+      {/* Game Over Victory Modal (wait until projectile impact / tank collapse animation finishes) */}
+      {snapshot.phase === 'gameover' && !pendingResolution && (
         <div
           style={{
             position: 'fixed',

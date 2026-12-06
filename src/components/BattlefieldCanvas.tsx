@@ -1,22 +1,21 @@
 import { useEffect, useRef } from 'react';
+import type { MutableRefObject, RefObject } from 'react';
 import { type LoadedAssets } from '../assets/assetLoader';
 import { TANK_SPRITE_METRICS } from '../assets/tankSpriteManifest';
-import { getMuzzleWorldPosition, simulateProjectileFlight } from '../engine/physics';
+import { sound } from '../audio/soundSynth';
+import type { FortressMatch } from '../engine/gameEngine';
+import { getMuzzleWorldPosition } from '../engine/physics';
 import { MAPS, TANKS } from '../engine/tanks';
 import { TerrainMask } from '../engine/terrain';
 import type {
   CombatantState,
   CraterEvent,
-  HazardZone,
   MapId,
   MatchStateSnapshot,
+  MatchStepEvent,
   ProjectileImpact,
-  ProjectilePathPoint,
   ProjectileSeed,
-  TurnResolution,
-  WeaponSlot,
 } from '../engine/types';
-import { sound } from '../audio/soundSynth';
 import {
   drawCustomProjectile,
   drawLightningArcs,
@@ -24,19 +23,13 @@ import {
   drawTankWheelMotion,
   spawnFlightTrailParticle,
   spawnSignatureExplosion,
+  spawnSignatureMuzzleVfx,
   type VfxBeam,
   type VfxFireball,
   type VfxLightningArc,
   type VfxParticle,
   type VfxShockwave,
 } from './vfxRenderer';
-
-interface ActiveAnimProjectile {
-  seed: ProjectileSeed;
-  path: ProjectilePathPoint[];
-  impact: ProjectileImpact;
-  impacted: boolean;
-}
 
 type Particle = VfxParticle;
 type FireballFlash = VfxFireball;
@@ -64,14 +57,13 @@ interface WindStreaks {
 export interface BattlefieldCanvasProps {
   snapshot: MatchStateSnapshot;
   mySlotIndex: number | null;
-  canControlActive: boolean;
+  canPreAim: boolean;
   cameraMode: 'follow' | 'overview';
   snapToken: number;
   aimPowerPreview: number;
-  pendingResolution: TurnResolution | null;
   assets: LoadedAssets | null;
-  onAnimationComplete: () => void;
-  onDirectAim?: (facing: 1 | -1, angleDeg: number, weaponSlot?: WeaponSlot) => void;
+  liveMatchRef: RefObject<FortressMatch | null>;
+  eventQueueRef: MutableRefObject<MatchStepEvent[]>;
 }
 
 function hexToRgb(hex: string): [number, number, number] {
@@ -101,7 +93,6 @@ function buildOffscreenTerrain(mask: TerrainMask): HTMLCanvasElement {
       const idx = cy * mask.cols + cx;
       if (mask.cells[idx] !== 1) continue;
 
-      // Check distance below exposed top surface
       let isTopHighlight = false;
       let isCrust = false;
       if (cy === 0 || mask.cells[(cy - 1) * mask.cols + cx] === 0) {
@@ -122,7 +113,6 @@ function buildOffscreenTerrain(mask: TerrainMask): HTMLCanvasElement {
         data[px + 2] = crustB;
         data[px + 3] = 255;
       } else {
-        // Textured rock strata noise
         const grain = (((cx * 73 + cy * 179) ^ (cx * cy)) & 15) - 7;
         const t = Math.min(1, Math.max(0, (depthFrac - 0.35) / 0.6));
         const r = t < 0.45 ? topR + (midR - topR) * (t / 0.45) : midR + (botR - midR) * ((t - 0.45) / 0.55);
@@ -163,14 +153,12 @@ function carveCraterOnCanvas(off: HTMLCanvasElement, crater: CraterEvent, mapId:
     ctx.ellipse(x, y, halfW, r * 1.15, 0, 0, Math.PI * 2);
     ctx.fill();
   } else {
-    // Scorched rim ring first inside existing solid terrain
     ctx.globalCompositeOperation = 'source-atop';
     ctx.fillStyle = def.charredColor;
     ctx.beginPath();
     ctx.arc(x, y, r + 3.5, 0, Math.PI * 2);
     ctx.fill();
 
-    // Carve transparent crater
     ctx.globalCompositeOperation = 'destination-out';
     ctx.fillStyle = '#000';
     ctx.beginPath();
@@ -183,52 +171,42 @@ function carveCraterOnCanvas(off: HTMLCanvasElement, crater: CraterEvent, mapId:
 export function BattlefieldCanvas({
   snapshot,
   mySlotIndex,
-  canControlActive,
+  canPreAim,
   cameraMode,
   snapToken,
   aimPowerPreview,
-  pendingResolution,
   assets,
-  onAnimationComplete,
-  onDirectAim,
+  liveMatchRef,
+  eventQueueRef,
 }: BattlefieldCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const stateRef = useRef({
     snapshot,
     mySlotIndex,
-    canControlActive,
+    canPreAim,
     cameraMode,
     aimPowerPreview,
     assets,
-    onAnimationComplete,
-    onDirectAim,
+    liveMatchRef,
+    eventQueueRef,
   });
   stateRef.current = {
     snapshot,
     mySlotIndex,
-    canControlActive,
+    canPreAim,
     cameraMode,
     aimPowerPreview,
     assets,
-    onAnimationComplete,
-    onDirectAim,
+    liveMatchRef,
+    eventQueueRef,
   };
 
-  // Persistent visual world refs across re-renders
   const worldRef = useRef<{
     mapKey: string;
     terrainCanvas: HTMLCanvasElement | null;
     syncedCraterCount: number;
-    preAnimMask: TerrainMask | null;
-    animMask: TerrainMask | null;
-    visualCombatants: CombatantState[];
-    visualHazards: HazardZone[];
-    animResolutionId: string | null;
-    animTimeSec: number;
-    impactClearAtMs: number;
-    animShooterSlotIndex: number | null;
-    animProjectiles: ActiveAnimProjectile[];
+    prevPos: Map<number, { x: number; y: number }>;
     particles: Particle[];
     fireballs: FireballFlash[];
     shockwaves: Shockwave[];
@@ -236,7 +214,17 @@ export function BattlefieldCanvas({
     lightningArcs: VfxLightningArc[];
     floatingTexts: FloatingText[];
     hitFlashes: Map<number, number>;
-    tankMotion: Map<number, { wheelPhase: number; moveActivity: number }>;
+    recoilUntilMs: Map<number, number>;
+    tankMotion: Map<
+      number,
+      {
+        wheelPhase: number;
+        targetWheelPhase: number;
+        moveActivity: number;
+        joltAmp: number;
+        joltPhase: number;
+      }
+    >;
     impactFocus: { x: number; y: number; untilMs: number } | null;
     hitstopUntilMs: number;
     shakeTrauma: number;
@@ -249,15 +237,7 @@ export function BattlefieldCanvas({
     mapKey: '',
     terrainCanvas: null,
     syncedCraterCount: 0,
-    preAnimMask: null,
-    animMask: null,
-    visualCombatants: [],
-    visualHazards: [],
-    animResolutionId: null,
-    animTimeSec: 0,
-    impactClearAtMs: 0,
-    animShooterSlotIndex: null,
-    animProjectiles: [],
+    prevPos: new Map(),
     particles: [],
     fireballs: [],
     shockwaves: [],
@@ -265,6 +245,7 @@ export function BattlefieldCanvas({
     lightningArcs: [],
     floatingTexts: [],
     hitFlashes: new Map(),
+    recoilUntilMs: new Map(),
     tankMotion: new Map(),
     impactFocus: null,
     hitstopUntilMs: 0,
@@ -274,7 +255,7 @@ export function BattlefieldCanvas({
     camZoom: 1,
     manualPanUntilMs: 0,
     windStreaks: Array.from({ length: 34 }, (_, i) => ({
-      x: ((i * 197) % 2200),
+      x: (i * 197) % 2200,
       y: 40 + ((i * 131) % 720),
       len: 28 + (i % 5) * 14,
       speedMul: 0.7 + (i % 4) * 0.25,
@@ -282,7 +263,7 @@ export function BattlefieldCanvas({
     })),
   });
 
-  // Sync terrain mask & craters when snapshot updates (outside active animation)
+  // Reset / sync offscreen terrain & tank driving wheel motion when snapshot changes
   useEffect(() => {
     const w = worldRef.current;
     const key = `${snapshot.mapId}_${snapshot.seed}`;
@@ -291,14 +272,10 @@ export function BattlefieldCanvas({
       const mask = new TerrainMask(snapshot.mapId, snapshot.seed, snapshot.craters);
       w.terrainCanvas = buildOffscreenTerrain(mask);
       w.syncedCraterCount = snapshot.craters.length;
-      w.preAnimMask = mask.clone();
-      w.animMask = null;
-      w.visualCombatants = snapshot.combatants.map((c) => ({ ...c }));
-      w.visualHazards = snapshot.hazards.map((h) => ({ ...h }));
-      w.animResolutionId = null;
-      w.animShooterSlotIndex = null;
-      w.impactClearAtMs = 0;
-      w.animProjectiles = [];
+      w.prevPos.clear();
+      for (const c of snapshot.combatants) {
+        w.prevPos.set(c.slotIndex, { x: c.x, y: c.y });
+      }
       w.particles = [];
       w.fireballs = [];
       w.shockwaves = [];
@@ -306,6 +283,7 @@ export function BattlefieldCanvas({
       w.lightningArcs = [];
       w.floatingTexts = [];
       w.hitFlashes.clear();
+      w.recoilUntilMs.clear();
       w.tankMotion.clear();
       w.impactFocus = null;
       w.hitstopUntilMs = 0;
@@ -317,8 +295,7 @@ export function BattlefieldCanvas({
       return;
     }
 
-    // If no animation is running, sync immediately
-    if (!pendingResolution) {
+    if (snapshot.phase !== 'resolving') {
       if (w.terrainCanvas && snapshot.craters.length > w.syncedCraterCount) {
         for (let i = w.syncedCraterCount; i < snapshot.craters.length; i++) {
           carveCraterOnCanvas(w.terrainCanvas, snapshot.craters[i], snapshot.mapId);
@@ -329,15 +306,40 @@ export function BattlefieldCanvas({
         w.terrainCanvas = buildOffscreenTerrain(mask);
         w.syncedCraterCount = snapshot.craters.length;
       }
-      w.preAnimMask = new TerrainMask(snapshot.mapId, snapshot.seed, snapshot.craters);
+
       for (const c of snapshot.combatants) {
-        const prev = w.visualCombatants.find((v) => v.slotIndex === c.slotIndex);
+        const prev = w.prevPos.get(c.slotIndex);
         if (prev && c.alive) {
           const dx = c.x - prev.x;
+          const dy = c.y - prev.y;
           if (Math.abs(dx) > 0.05) {
-            const mot = w.tankMotion.get(c.slotIndex) ?? { wheelPhase: 0, moveActivity: 0 };
-            mot.wheelPhase += dx * 0.25;
+            const mot = w.tankMotion.get(c.slotIndex) ?? {
+              wheelPhase: 0,
+              targetWheelPhase: 0,
+              moveActivity: 0,
+              joltAmp: 0,
+              joltPhase: 0,
+            };
+            mot.targetWheelPhase += dx / 4.5;
             mot.moveActivity = 1.0;
+            if (Math.abs(dy) >= 1.5) {
+              mot.joltAmp = Math.min(1.0, Math.max(mot.joltAmp, 0.35 + Math.min(0.65, Math.abs(dy) * 0.14)));
+              for (let k = 0; k < 2; k++) {
+                w.particles.push({
+                  x: c.x - Math.sign(dx) * 14 + (Math.random() - 0.5) * 10,
+                  y: c.y - 2,
+                  vx: -Math.sign(dx) * (26 + Math.random() * 35),
+                  vy: -24 - Math.random() * 32,
+                  radius: 2.2 + Math.random() * 2,
+                  color: snapshot.mapId === 'volcano' ? '#a8a29e' : '#d6d3d1',
+                  alpha: 0.85,
+                  life: 0.34,
+                  maxLife: 0.34,
+                  gravity: 140,
+                  kind: 'spark',
+                });
+              }
+            }
             w.tankMotion.set(c.slotIndex, mot);
 
             if (Math.random() < 0.72) {
@@ -357,178 +359,42 @@ export function BattlefieldCanvas({
             }
           }
         }
-      }
-      const mapHeight = MAPS[snapshot.mapId].height;
-      w.visualCombatants = snapshot.combatants.map((c) => {
-        const prev = w.visualCombatants.find((v) => v.slotIndex === c.slotIndex);
-        if (!prev) return { ...c };
-        const isDropping = c.y - prev.y > 6;
-        const isBungeeFalling = prev.alive && !c.alive && c.deathReason === 'bungee' && prev.y < mapHeight - 6;
-        if (isDropping || isBungeeFalling) {
-          return {
-            ...c,
-            y: prev.y,
-            vy: prev.vy,
-            alive: isBungeeFalling ? true : c.alive,
-          };
-        }
-        return { ...c };
-      });
-      w.visualHazards = snapshot.hazards.map((h) => ({ ...h }));
-    }
-  }, [snapshot, pendingResolution]);
-
-  // Start projectile flight playback when pendingResolution arrives
-  useEffect(() => {
-    if (!pendingResolution) return;
-    const w = worldRef.current;
-    const resKey = `turn_${pendingResolution.turnNumber}_${pendingResolution.shooterSlotIndex}`;
-    if (w.animResolutionId === resKey) return;
-
-    w.animResolutionId = resKey;
-    w.animShooterSlotIndex = pendingResolution.shooterSlotIndex;
-    w.animTimeSec = 0;
-    w.impactClearAtMs = 0;
-    w.impactFocus = null;
-    w.animMask = (w.preAnimMask ?? new TerrainMask(snapshot.mapId, snapshot.seed)).clone();
-
-    if (pendingResolution.projectiles.length === 0) {
-      w.animProjectiles = [];
-      w.floatingTexts.push({
-        x: w.visualCombatants.find((c) => c.slotIndex === pendingResolution.shooterSlotIndex)?.x ?? 1100,
-        y: (w.visualCombatants.find((c) => c.slotIndex === pendingResolution.shooterSlotIndex)?.y ?? 500) - 55,
-        vy: -32,
-        text: '턴 패스',
-        color: '#cbd5e1',
-        life: 1.0,
-        maxLife: 1.0,
-      });
-      window.setTimeout(() => stateRef.current.onAnimationComplete(), 450);
-      return;
-    }
-
-    // Use pre-turn terrain mask so projectile hits the exact uncarved surface
-    const simMask = w.preAnimMask ?? new TerrainMask(snapshot.mapId, snapshot.seed);
-    const prevCombatants = w.visualCombatants.length > 0 ? w.visualCombatants : snapshot.combatants;
-    const preWind = pendingResolution.windUsed;
-
-    const animList: ActiveAnimProjectile[] = pendingResolution.projectiles.map((seed, idx) => {
-      const serverImpact = pendingResolution.impacts[idx];
-      const flight = simulateProjectileFlight(
-        seed,
-        simMask,
-        prevCombatants,
-        preWind,
-        pendingResolution.suddenDeathActive,
-      );
-
-      // Keep exact server impact coordinates/damage so visual impact is 100% synced
-      const path = flight.path.slice();
-      if (serverImpact && path.length > 1) {
-        const last = path[path.length - 1];
-        const dx = serverImpact.x - last.x;
-        const dy = serverImpact.y - last.y;
-        const n = path.length;
-        for (let k = 0; k < n; k++) {
-          const frac = k / (n - 1);
-          path[k] = {
-            ...path[k],
-            x: path[k].x + dx * frac * frac,
-            y: path[k].y + dy * frac * frac,
-          };
-        }
-      }
-
-      return {
-        seed,
-        path,
-        impact: serverImpact ?? flight.impact,
-        impacted: false,
-      };
-    });
-
-    w.animProjectiles = animList;
-    w.manualPanUntilMs = 0;
-
-    // Launch muzzle sound + signature puff for first burst immediately
-    const firstProj = pendingResolution.projectiles[0];
-    const tankId = firstProj.tankId;
-    const soundStyle =
-      tankId === 'bolt' || tankId === 'gauss' || tankId === 'spectre'
-        ? 'laser'
-        : tankId === 'venom' || tankId === 'stinger' || tankId === 'gecko'
-          ? 'rocket'
-          : 'cannon';
-    sound.playFire(soundStyle);
-    const shooter = w.visualCombatants.find((c) => c.slotIndex === pendingResolution.shooterSlotIndex);
-    if (shooter) {
-      const muzzle = getMuzzleWorldPosition({
-        ...shooter,
-        facing: pendingResolution.facing,
-        aimAngleDeg: pendingResolution.angleDeg,
-      });
-      for (let i = 0; i < 14; i++) {
-        const ang = muzzle.rad + (Math.random() - 0.5) * 0.9;
-        const spd = 75 + Math.random() * 145;
-        w.particles.push({
-          x: muzzle.x,
-          y: muzzle.y,
-          vx: Math.cos(ang) * spd,
-          vy: Math.sin(ang) * spd,
-          radius: 4 + Math.random() * 6,
-          color: i % 2 === 0 ? '#fef08a' : firstProj.color,
-          alpha: 1,
-          life: 0.35 + Math.random() * 0.2,
-          maxLife: 0.55,
-          gravity: -20,
-          kind: 'spark',
-        });
+        w.prevPos.set(c.slotIndex, { x: c.x, y: c.y });
       }
     }
-  }, [pendingResolution, snapshot]);
+  }, [snapshot]);
 
-  // Snap camera back to active tank on snapToken increment
+  // Snap camera back to active/own tank on snapToken increment
   useEffect(() => {
     const w = worldRef.current;
     w.manualPanUntilMs = 0;
-    const active = stateRef.current.snapshot.combatants.find(
-      (c) => c.slotIndex === stateRef.current.snapshot.activeSlotIndex,
-    );
-    if (active) {
-      w.camX = active.x;
-      w.camY = active.y - 80;
+    const snap = stateRef.current.snapshot;
+    const focus =
+      snap.combatants.find((c) => c.slotIndex === stateRef.current.mySlotIndex && c.alive) ??
+      snap.combatants.find((c) => c.slotIndex === snap.activeSlotIndex);
+    if (focus) {
+      w.camX = focus.x;
+      w.camY = focus.y - 80;
     }
   }, [snapToken]);
 
-  // Touch / Mouse pan + direct aiming on canvas
+  // Touch / Mouse camera pan only (aiming uses the bottom D-pad joystick exclusively to prevent pan misfires)
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
 
     let pointerId: number | null = null;
-    let mode: 'none' | 'pan' | 'aim' = 'none';
+    let panning = false;
     let lastClientX = 0;
     let lastClientY = 0;
 
-    const getCanvasTransform = () => {
+    const getCanvasScale = () => {
       const w = worldRef.current;
       const rect = canvas.getBoundingClientRect();
       const mapDef = MAPS[stateRef.current.snapshot.mapId];
-      const baseScale =
-        stateRef.current.cameraMode === 'overview'
-          ? Math.min(rect.width / mapDef.width, rect.height / mapDef.height) * 0.96
-          : Math.max(rect.width / 1180, rect.height / 660) * w.camZoom;
-      return { rect, baseScale, camX: w.camX, camY: w.camY };
-    };
-
-    const screenToWorld = (cx: number, cy: number) => {
-      const { rect, baseScale, camX, camY } = getCanvasTransform();
-      const sx = cx - rect.left;
-      const sy = cy - rect.top;
-      return {
-        wx: (sx - rect.width / 2) / baseScale + camX,
-        wy: (sy - rect.height / 2) / baseScale + camY,
-      };
+      return stateRef.current.cameraMode === 'overview'
+        ? Math.min(rect.width / mapDef.width, rect.height / mapDef.height) * 0.96
+        : Math.max(rect.width / 1180, rect.height / 660) * w.camZoom;
     };
 
     const onPointerDown = (e: PointerEvent) => {
@@ -537,54 +403,27 @@ export function BattlefieldCanvas({
       lastClientX = e.clientX;
       lastClientY = e.clientY;
       canvas.setPointerCapture(e.pointerId);
-
-      const st = stateRef.current;
-      const active = st.snapshot.combatants.find((c) => c.slotIndex === st.snapshot.activeSlotIndex);
-      if (st.canControlActive && active && st.cameraMode === 'follow' && st.onDirectAim) {
-        const { wx, wy } = screenToWorld(e.clientX, e.clientY);
-        if (Math.hypot(wx - active.x, wy - (active.y - 20)) < 95) {
-          mode = 'aim';
-          return;
-        }
-      }
-      mode = 'pan';
+      panning = true;
     };
 
     const onPointerMove = (e: PointerEvent) => {
-      if (e.pointerId !== pointerId) return;
+      if (e.pointerId !== pointerId || !panning) return;
       const dx = e.clientX - lastClientX;
       const dy = e.clientY - lastClientY;
       lastClientX = e.clientX;
       lastClientY = e.clientY;
 
       const w = worldRef.current;
-      const { baseScale } = getCanvasTransform();
-
-      if (mode === 'aim') {
-        const st = stateRef.current;
-        const active = st.snapshot.combatants.find((c) => c.slotIndex === st.snapshot.activeSlotIndex);
-        if (active && st.onDirectAim) {
-          const { wx, wy } = screenToWorld(e.clientX, e.clientY);
-          const vx = wx - active.x;
-          const vy = (active.y - 18) - wy;
-          if (Math.hypot(vx, vy) > 12) {
-            const facing: 1 | -1 = vx >= 0 ? 1 : -1;
-            const rawDeg = (Math.atan2(Math.max(4, vy), Math.abs(vx)) * 180) / Math.PI;
-            const clamped = Math.max(5, Math.min(85, Math.round(rawDeg)));
-            st.onDirectAim(facing, clamped);
-          }
-        }
-      } else if (mode === 'pan') {
-        w.camX = Math.max(180, Math.min(2020, w.camX - dx / baseScale));
-        w.camY = Math.max(140, Math.min(960, w.camY - dy / baseScale));
-        w.manualPanUntilMs = Date.now() + 3500;
-      }
+      const baseScale = getCanvasScale();
+      w.camX = Math.max(180, Math.min(2020, w.camX - dx / baseScale));
+      w.camY = Math.max(140, Math.min(960, w.camY - dy / baseScale));
+      w.manualPanUntilMs = Date.now() + 3500;
     };
 
     const onPointerUp = (e: PointerEvent) => {
       if (e.pointerId !== pointerId) return;
       pointerId = null;
-      mode = 'none';
+      panning = false;
     };
 
     canvas.addEventListener('pointerdown', onPointerDown);
@@ -599,12 +438,17 @@ export function BattlefieldCanvas({
     };
   }, []);
 
-  // Main 60fps render & animation loop
+  // Main 60fps render loop rendering live OO world objects
   useEffect(() => {
     let rafId = 0;
     let lastTs = performance.now();
 
-    const spawnExplosionVfx = (imp: ProjectileImpact, seed: ProjectileSeed, nowMs: number) => {
+    const handleExplosionEvent = (
+      imp: ProjectileImpact,
+      seed: ProjectileSeed,
+      liveCombatants: CombatantState[],
+      nowMs: number,
+    ) => {
       const w = worldRef.current;
       if (imp.outOfBounds) {
         w.impactFocus = {
@@ -624,14 +468,9 @@ export function BattlefieldCanvas({
         return;
       }
 
-      w.impactFocus = { x: imp.x, y: imp.y, untilMs: nowMs + 2200 };
+      w.impactFocus = { x: imp.x, y: imp.y, untilMs: nowMs + 1650 };
 
       if (seed.isTeleport && imp.teleportedSlot) {
-        const target = w.visualCombatants.find((c) => c.slotIndex === imp.teleportedSlot!.slotIndex);
-        if (target) {
-          target.x = imp.teleportedSlot.x;
-          target.y = imp.teleportedSlot.y;
-        }
         w.shockwaves.push({
           x: imp.x,
           y: imp.y,
@@ -664,17 +503,9 @@ export function BattlefieldCanvas({
       }
 
       const blastR = Math.max(36, seed.explosionRadius);
-      sound.playExplosion(Math.max(0.8, blastR / 42));
+      sound.playExplosion(Math.max(0.8, blastR / 42), seed.tankId, seed.weaponSlot);
       w.shakeTrauma = Math.min(1, w.shakeTrauma + 0.58 + blastR / 95);
 
-      if (w.terrainCanvas) {
-        for (const c of imp.craters) {
-          carveCraterOnCanvas(w.terrainCanvas, c, stateRef.current.snapshot.mapId);
-          w.animMask?.carveCrater(c);
-        }
-      }
-
-      // Trigger tank-signature fireball, shockwaves, lightning bolts, orbital beam, embers & acid splashes
       spawnSignatureExplosion(w, imp, seed);
 
       if (imp.damageEvents.length > 0) {
@@ -683,50 +514,36 @@ export function BattlefieldCanvas({
 
       for (const dmg of imp.damageEvents) {
         w.hitFlashes.set(dmg.targetSlotIndex, nowMs + 480);
-        const target = w.visualCombatants.find((c) => c.slotIndex === dmg.targetSlotIndex);
-        if (target) {
-          target.hp = Math.max(0, target.hp - dmg.damage);
-          if (target.hp <= 0) {
-            target.alive = false;
-            // Secondary tank destruction explosion
-            w.fireballs.push({
-              x: target.x,
-              y: target.y - 16,
-              radius: 14,
-              maxRadius: 72,
-              color: '#ef4444',
-              life: 0.55,
-              maxLife: 0.55,
-            });
-            w.floatingTexts.push({
-              x: target.x,
-              y: target.y - 72,
-              vy: -56,
-              text: '격파!',
-              color: '#fb7185',
-              life: 1.6,
-              maxLife: 1.6,
-            });
-          } else {
-            const nx = Math.max(20, Math.min(MAPS[stateRef.current.snapshot.mapId].width - 20, target.x + dmg.knockbackX));
-            if (!w.animMask || !w.animMask.isSolidWorld(nx, target.y - 16)) {
-              target.x = nx;
-            }
-            if (dmg.knockbackY < 0) {
-              target.vy = Math.min(target.vy || 0, dmg.knockbackY * 14);
-            }
-            if (dmg.delayPenalty && dmg.delayPenalty > 0) {
-              w.floatingTexts.push({
-                x: target.x,
-                y: target.y - 72,
-                vy: -42,
-                text: `EMP 지연 +${dmg.delayPenalty}`,
-                color: '#67e8f9',
-                life: 1.45,
-                maxLife: 1.45,
-              });
-            }
-          }
+        const target = liveCombatants.find((c) => c.slotIndex === dmg.targetSlotIndex);
+        if (dmg.killed) {
+          w.fireballs.push({
+            x: target?.x ?? imp.x,
+            y: (target?.y ?? imp.y) - 16,
+            radius: 14,
+            maxRadius: 72,
+            color: '#ef4444',
+            life: 0.55,
+            maxLife: 0.55,
+          });
+          w.floatingTexts.push({
+            x: target?.x ?? imp.x,
+            y: (target?.y ?? imp.y) - 72,
+            vy: -56,
+            text: '격파!',
+            color: '#fb7185',
+            life: 1.6,
+            maxLife: 1.6,
+          });
+        } else if (dmg.delayPenalty && dmg.delayPenalty > 0) {
+          w.floatingTexts.push({
+            x: target?.x ?? imp.x,
+            y: (target?.y ?? imp.y) - 72,
+            vy: -42,
+            text: `EMP 지연 +${dmg.delayPenalty}`,
+            color: '#67e8f9',
+            life: 1.45,
+            maxLife: 1.45,
+          });
         }
         w.floatingTexts.push({
           x: (target?.x ?? imp.x) + (Math.random() - 0.5) * 18,
@@ -737,10 +554,6 @@ export function BattlefieldCanvas({
           life: 1.55,
           maxLife: 1.55,
         });
-      }
-
-      if (imp.hazardCreated) {
-        w.visualHazards.push(imp.hazardCreated);
       }
     };
 
@@ -771,156 +584,98 @@ export function BattlefieldCanvas({
 
       const st = stateRef.current;
       const snap = st.snapshot;
+      const liveMatch = st.liveMatchRef.current;
       const mapDef = MAPS[snap.mapId];
       const w = worldRef.current;
 
-      // Advance active projectile animation
+      const combatantsToDraw = liveMatch ? liveMatch.combatants : snap.combatants;
+      const hazardsToDraw = liveMatch ? liveMatch.hazards : snap.hazards;
+      const cratersSource = liveMatch ? liveMatch.terrain.craters : snap.craters;
+      const liveProjectiles = liveMatch ? liveMatch.getLiveProjectiles() : [];
+
+      // Sync newly carved craters onto offscreen terrain canvas on the exact impact frame
+      if (w.terrainCanvas && cratersSource.length > w.syncedCraterCount) {
+        for (let i = w.syncedCraterCount; i < cratersSource.length; i++) {
+          carveCraterOnCanvas(w.terrainCanvas, cratersSource[i], snap.mapId);
+        }
+        w.syncedCraterCount = cratersSource.length;
+      }
+
+      // Drain live OO simulation events (muzzle, impact, bungee, turn_pass)
+      const queue = st.eventQueueRef.current;
+      if (queue.length > 0) {
+        const drained = queue.splice(0, queue.length);
+        for (const ev of drained) {
+          if (ev.kind === 'muzzle') {
+            w.manualPanUntilMs = 0;
+            w.recoilUntilMs.set(ev.seed.ownerSlotIndex, now + 240);
+            sound.playFire(ev.seed.tankId, ev.seed.weaponSlot);
+            spawnSignatureMuzzleVfx(w, ev.x, ev.y, ev.angleRad, ev.seed);
+          } else if (ev.kind === 'impact') {
+            handleExplosionEvent(ev.impact, ev.seed, combatantsToDraw, now);
+          } else if (ev.kind === 'bungee') {
+            sound.playExplosion(0.65);
+            w.floatingTexts.push({
+              x: ev.x,
+              y: mapDef.height - 80,
+              vy: -50,
+              text: '번지 KO!',
+              color: '#fb7185',
+              life: 1.5,
+              maxLife: 1.5,
+            });
+            for (let k = 0; k < 12; k++) {
+              w.particles.push({
+                x: ev.x + (Math.random() - 0.5) * 32,
+                y: ev.y,
+                vx: (Math.random() - 0.5) * 140,
+                vy: -90 - Math.random() * 160,
+                radius: 4 + Math.random() * 4,
+                color: '#7dd3fc',
+                alpha: 0.9,
+                life: 0.55,
+                maxLife: 0.55,
+                gravity: 340,
+                kind: 'spark',
+              });
+            }
+          } else if (ev.kind === 'turn_pass') {
+            w.floatingTexts.push({
+              x: ev.x,
+              y: ev.y - 55,
+              vy: -32,
+              text: '턴 패스',
+              color: '#cbd5e1',
+              life: 1.0,
+              maxLife: 1.0,
+            });
+          }
+        }
+      }
+
+      // Live projectile camera focus + flight trails
       let focusX: number | null = null;
       let focusY: number | null = null;
-      let allImpacted = false;
-
-      if (w.animResolutionId && w.animProjectiles.length > 0) {
-        if (now >= w.hitstopUntilMs) {
-          w.animTimeSec += dt;
-        }
-        allImpacted = true;
-
-        for (const ap of w.animProjectiles) {
-          const localT = w.animTimeSec - ap.seed.launchDelaySec;
-          if (localT < 0) {
-            allImpacted = false;
-            continue;
-          }
-          const lastT = ap.path[ap.path.length - 1]?.t ?? 0;
-          if (localT >= lastT) {
-            if (!ap.impacted) {
-              ap.impacted = true;
-              spawnExplosionVfx(ap.impact, ap.seed, now);
-              focusX = ap.impact.x;
-              focusY = ap.impact.y;
-            }
-          } else {
-            allImpacted = false;
-            const idx = Math.min(ap.path.length - 2, Math.floor(localT * 60));
-            const p0 = ap.path[idx];
-            const p1 = ap.path[idx + 1];
-            const frac = localT * 60 - idx;
-            const px = p0.x + (p1.x - p0.x) * frac;
-            const py = p0.y + (p1.y - p0.y) * frac;
-            focusX = px;
-            focusY = py;
-
-            spawnFlightTrailParticle(w.particles, ap.seed, px, py);
-          }
-        }
+      for (const p of liveProjectiles) {
+        if (!p.launched || p.impacted) continue;
+        focusX = p.x;
+        focusY = p.y;
+        spawnFlightTrailParticle(w.particles, p.seed, p.x, p.y);
       }
 
-      // Real-time gravity fall for tanks whose ground collapsed or who stepped off cliffs
-      const activeMask = w.animResolutionId ? w.animMask : w.preAnimMask;
-      let anyFalling = false;
       let fallingFocus: { x: number; y: number } | null = null;
-
-      for (const vc of w.visualCombatants) {
+      for (const vc of combatantsToDraw) {
         if (!vc.alive) continue;
-        const realC = snap.combatants.find((r) => r.slotIndex === vc.slotIndex);
-        let targetY: number | null = null;
-        if (w.animResolutionId && activeMask) {
-          const surface = activeMask.findSurfaceBelow(vc.x, Math.max(0, vc.y - 6));
-          targetY = surface !== null ? surface : mapDef.height + 32;
-        } else if (realC) {
-          targetY = realC.alive ? realC.y : realC.deathReason === 'bungee' ? mapDef.height + 32 : null;
-        }
-
-        if (targetY !== null && (vc.y < targetY - 1.5 || (vc.vy ?? 0) < 0)) {
-          anyFalling = true;
-          fallingFocus = { x: vc.x, y: vc.y };
-          vc.vy = Math.min(920, (vc.vy || 0) + 640 * dt);
-          vc.y += vc.vy * dt;
-          vc.slopeDeg *= Math.max(0, 1 - dt * 5);
-
-          if (vc.y >= targetY) {
-            const impactSpeed = vc.vy;
-            vc.y = targetY;
-            vc.vy = 0;
-            if (targetY >= mapDef.height - 8) {
-              vc.alive = false;
-              sound.playExplosion(0.65);
-              w.floatingTexts.push({
-                x: vc.x,
-                y: mapDef.height - 80,
-                vy: -50,
-                text: '번지 KO!',
-                color: '#fb7185',
-                life: 1.5,
-                maxLife: 1.5,
-              });
-              for (let k = 0; k < 12; k++) {
-                w.particles.push({
-                  x: vc.x + (Math.random() - 0.5) * 32,
-                  y: mapDef.height - 16,
-                  vx: (Math.random() - 0.5) * 140,
-                  vy: -90 - Math.random() * 160,
-                  radius: 4 + Math.random() * 4,
-                  color: '#7dd3fc',
-                  alpha: 0.9,
-                  life: 0.55,
-                  maxLife: 0.55,
-                  gravity: 340,
-                  kind: 'spark',
-                });
-              }
-            } else {
-              if (activeMask) {
-                vc.slopeDeg = activeMask.computeSlopeDeg(vc.x, vc.y);
-              }
-              if (impactSpeed > 130) {
-                w.shakeTrauma = Math.min(1, w.shakeTrauma + 0.16);
-                const mot = w.tankMotion.get(vc.slotIndex) ?? { wheelPhase: 0, moveActivity: 0 };
-                mot.moveActivity = 1.0;
-                w.tankMotion.set(vc.slotIndex, mot);
-                for (let k = 0; k < 8; k++) {
-                  w.particles.push({
-                    x: vc.x + (Math.random() - 0.5) * 34,
-                    y: vc.y - 2,
-                    vx: (Math.random() - 0.5) * 110,
-                    vy: -25 - Math.random() * 55,
-                    radius: 3.5 + Math.random() * 3.5,
-                    color: mapDef.id === 'volcano' ? '#78716c' : 'rgba(203, 213, 225, 0.8)',
-                    alpha: 0.7,
-                    life: 0.45,
-                    maxLife: 0.45,
-                    gravity: 80,
-                    kind: 'smoke',
-                  });
-                }
-              }
-            }
+        const prev = w.prevPos.get(vc.slotIndex);
+        if (prev && snap.phase === 'resolving') {
+          if (Math.abs(vc.vy) > 25) {
+            fallingFocus = { x: vc.x, y: vc.y };
           }
+          w.prevPos.set(vc.slotIndex, { x: vc.x, y: vc.y });
         }
       }
 
-      if (w.animResolutionId && w.animProjectiles.length > 0 && allImpacted) {
-        if (w.impactClearAtMs === 0) {
-          w.impactClearAtMs = now + 1300;
-        }
-        if (anyFalling) {
-          w.impactClearAtMs = Math.max(w.impactClearAtMs, now + 550);
-        }
-        if (!anyFalling && now >= w.impactClearAtMs) {
-          w.visualCombatants = stateRef.current.snapshot.combatants.map((c) => ({ ...c }));
-          w.visualHazards = stateRef.current.snapshot.hazards.map((h) => ({ ...h }));
-          w.syncedCraterCount = stateRef.current.snapshot.craters.length;
-          w.animResolutionId = null;
-          w.animShooterSlotIndex = null;
-          w.animProjectiles = [];
-          w.animMask = null;
-          w.impactClearAtMs = 0;
-          w.impactFocus = null;
-          stateRef.current.onAnimationComplete();
-        }
-      }
-
-      // Update VFX particles, fireballs, shockwaves
+      // Advance VFX particles, fireballs, shockwaves
       for (let i = w.fireballs.length - 1; i >= 0; i--) {
         const fb = w.fireballs[i];
         fb.life -= dt;
@@ -932,7 +687,6 @@ export function BattlefieldCanvas({
         fb.radius = fb.maxRadius * Math.sin(prog * Math.PI * 0.5);
       }
 
-      // Update VFX particles
       for (let i = w.particles.length - 1; i >= 0; i--) {
         const p = w.particles[i];
         p.life -= dt;
@@ -968,8 +722,17 @@ export function BattlefieldCanvas({
       }
 
       for (const mot of w.tankMotion.values()) {
+        if (Math.abs(mot.targetWheelPhase - mot.wheelPhase) > 0.0005) {
+          mot.wheelPhase += (mot.targetWheelPhase - mot.wheelPhase) * (1 - Math.exp(-26 * dt));
+        } else {
+          mot.wheelPhase = mot.targetWheelPhase;
+        }
         if (mot.moveActivity > 0) {
-          mot.moveActivity = Math.max(0, mot.moveActivity - dt * 4.5);
+          mot.moveActivity = Math.max(0, mot.moveActivity - dt * 3.8);
+        }
+        if (mot.joltAmp > 0) {
+          mot.joltAmp = Math.max(0, mot.joltAmp - dt * 3.6);
+          mot.joltPhase += dt * 32;
         }
       }
 
@@ -980,7 +743,6 @@ export function BattlefieldCanvas({
         if (ft.life <= 0) w.floatingTexts.splice(i, 1);
       }
 
-      // Wind streaks drift
       for (const ws of w.windStreaks) {
         ws.x += snap.wind * 26 * ws.speedMul * dt;
         if (ws.x > mapDef.width + 60) ws.x = -60;
@@ -989,7 +751,7 @@ export function BattlefieldCanvas({
 
       w.shakeTrauma = Math.max(0, w.shakeTrauma - dt * 1.9);
 
-      // Camera target (hold on impactFocus during explosion showcase!)
+      // Camera target
       let targetCamX = w.camX;
       let targetCamY = w.camY;
       if (st.cameraMode === 'overview') {
@@ -1005,7 +767,7 @@ export function BattlefieldCanvas({
         targetCamX = w.impactFocus.x;
         targetCamY = Math.max(180, Math.min(820, w.impactFocus.y + 20));
       } else if (now > w.manualPanUntilMs) {
-        const active = w.visualCombatants.find((c) => c.slotIndex === snap.activeSlotIndex);
+        const active = combatantsToDraw.find((c) => c.slotIndex === snap.activeSlotIndex);
         if (active) {
           targetCamX = active.x;
           targetCamY = Math.max(210, Math.min(820, active.y - 30));
@@ -1032,7 +794,6 @@ export function BattlefieldCanvas({
         } else {
           dw = rect.height * bgAspect;
         }
-        // Subtle parallax shift based on camera X
         const parallaxX = ((w.camX - mapDef.width / 2) / mapDef.width) * -45;
         ctx.drawImage(bgImg, (rect.width - dw) / 2 + parallaxX, (rect.height - dh) / 2, dw, dh);
       } else {
@@ -1043,7 +804,6 @@ export function BattlefieldCanvas({
         ctx.fillRect(0, 0, rect.width, rect.height);
       }
 
-      // Compute world transform
       const viewScale =
         st.cameraMode === 'overview'
           ? Math.min(rect.width / mapDef.width, rect.height / mapDef.height) * 0.96
@@ -1057,7 +817,7 @@ export function BattlefieldCanvas({
       ctx.scale(viewScale, viewScale);
       ctx.translate(-w.camX, -w.camY);
 
-      // 2. Wind particles in sky
+      // 2. Wind streaks
       if (Math.abs(snap.wind) > 0) {
         ctx.save();
         ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
@@ -1073,20 +833,20 @@ export function BattlefieldCanvas({
         ctx.restore();
       }
 
-      // 3. Destructible Terrain Offscreen Canvas
+      // 3. Destructible Terrain
       if (w.terrainCanvas) {
         ctx.drawImage(w.terrainCanvas, 0, 0, mapDef.width, mapDef.height);
       }
 
-      // 4. Abyss / Void Hazard Mist at bottom
+      // 4. Abyss Mist
       const abyssGrad = ctx.createLinearGradient(0, mapDef.height - 65, 0, mapDef.height + 30);
       abyssGrad.addColorStop(0, 'rgba(0,0,0,0)');
       abyssGrad.addColorStop(1, mapDef.waterColor);
       ctx.fillStyle = abyssGrad;
       ctx.fillRect(-100, mapDef.height - 65, mapDef.width + 200, 120);
 
-      // 5. Bio-Acid & Napalm Hazard Zones
-      for (const h of w.visualHazards) {
+      // 5. Bio-Acid & Napalm Hazards
+      for (const h of hazardsToDraw) {
         ctx.save();
         const pulse = 0.72 + Math.sin(now * 0.008) * 0.18;
         const [hr, hg, hb] = hexToRgb(h.color || '#22c55e');
@@ -1101,16 +861,13 @@ export function BattlefieldCanvas({
         ctx.restore();
       }
 
-      // 6. Combatants (Tank Hulls + Articulated Rotating Barrels + UI Plates)
-      for (const c of w.visualCombatants) {
+      // 6. Combatants
+      for (const c of combatantsToDraw) {
         if (!c.alive) continue;
         const def = TANKS[c.tankId];
         const m = TANK_SPRITE_METRICS[c.tankId];
         const tankSprites = st.assets?.tanks[c.tankId];
-        const isActive =
-          w.animResolutionId
-            ? c.slotIndex === w.animShooterSlotIndex
-            : c.slotIndex === snap.activeSlotIndex && snap.phase !== 'gameover';
+        const isActive = c.slotIndex === snap.activeSlotIndex && snap.phase !== 'gameover';
         const isMe = c.slotIndex === st.mySlotIndex;
         const flashUntil = w.hitFlashes.get(c.slotIndex) ?? 0;
         const isHitFlashing = now < flashUntil;
@@ -1119,7 +876,6 @@ export function BattlefieldCanvas({
         ctx.save();
         ctx.translate(c.x + hitJitterX, c.y);
 
-        // Active tank pulsing spotlight ring
         if (isActive) {
           const pulse = 0.65 + Math.sin(now * 0.007) * 0.25;
           ctx.save();
@@ -1132,27 +888,30 @@ export function BattlefieldCanvas({
           ctx.restore();
         }
 
-        // Ground shadow
         ctx.fillStyle = 'rgba(0,0,0,0.34)';
         ctx.beginPath();
         ctx.ellipse(0, 1, 28, 6, 0, 0, Math.PI * 2);
         ctx.fill();
 
-        // Slope tilt + facing mirror + suspension bounce/pitch when driving + firing recoil kick
         ctx.save();
-        const isShootingNow = w.animShooterSlotIndex === c.slotIndex && w.animTimeSec < 0.25;
-        const recoil = isShootingNow ? Math.max(0, 1 - w.animTimeSec / 0.25) * 6 : 0;
+        const recoilUntil = w.recoilUntilMs.get(c.slotIndex) ?? 0;
+        const recoil = now < recoilUntil ? ((recoilUntil - now) / 240) * 6 : 0;
         const mot = w.tankMotion.get(c.slotIndex);
         const moveActivity = mot?.moveActivity ?? 0;
         const wheelPhase = mot?.wheelPhase ?? 0;
+        const joltAmp = mot?.joltAmp ?? 0;
+        const joltPhase = mot?.joltPhase ?? 0;
         const isSpider = c.tankId === 'gecko';
+        const joltY = joltAmp > 0.01 ? -Math.abs(Math.sin(joltPhase)) * 4.2 * joltAmp : 0;
+        const joltPitch = joltAmp > 0.01 ? Math.sin(joltPhase * 1.15) * 0.095 * joltAmp : 0;
         const bounceY =
-          moveActivity > 0.01
+          (moveActivity > 0.01
             ? -Math.abs(Math.sin(wheelPhase * (isSpider ? 2.1 : 1.45))) * (isSpider ? 3.8 : 2.6) * moveActivity -
               (Math.sin(wheelPhase * 3.1) * 0.5 + 0.5) * 0.8 * moveActivity
-            : 0;
+            : 0) + joltY;
         const rockRad =
-          moveActivity > 0.01 ? Math.sin(wheelPhase * 1.15) * (isSpider ? 0.075 : 0.052) * moveActivity : 0;
+          (moveActivity > 0.01 ? Math.sin(wheelPhase * 1.15) * (isSpider ? 0.075 : 0.052) * moveActivity : 0) +
+          joltPitch;
         const squashY =
           moveActivity > 0.01 ? 1 - Math.sin(wheelPhase * 2.9) * 0.025 * moveActivity : 1;
 
@@ -1166,7 +925,6 @@ export function BattlefieldCanvas({
           drawTankWheelMotion(ctx, c.tankId, m.drawW, m.drawH, wheelPhase * c.facing, moveActivity);
           drawTankAmbientEffects(ctx, c.tankId, c.slotIndex, m.drawW, m.drawH, recoil, now, isActive);
         } else {
-          // Vector fallback while images load
           ctx.fillStyle = def.accentColor;
           ctx.fillRect(-26, -24, 52, 22);
           ctx.strokeStyle = '#0f172a';
@@ -1175,7 +933,6 @@ export function BattlefieldCanvas({
         }
         ctx.restore();
 
-        // Tank hit flash highlight aura
         if (isHitFlashing) {
           ctx.save();
           ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
@@ -1185,14 +942,16 @@ export function BattlefieldCanvas({
           ctx.restore();
         }
 
-        // Aim protractor arc on active tank
-        if (isActive && !w.animResolutionId) {
+        // Aim protractor arc: show for active aiming tank AND for local player's own pre-aiming tank
+        const showAimGuide =
+          (isActive && snap.phase === 'aiming') || (isMe && st.canPreAim && snap.phase !== 'gameover');
+        if (showAimGuide) {
           const muzzle = getMuzzleWorldPosition(c);
           const localMx = muzzle.x - c.x;
           const localMy = muzzle.y - c.y;
 
           ctx.save();
-          // Protractor sector
+          ctx.globalAlpha = isActive && snap.phase === 'aiming' ? 1 : 0.55;
           ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
           ctx.lineWidth = 1.5;
           ctx.beginPath();
@@ -1201,7 +960,6 @@ export function BattlefieldCanvas({
           ctx.arc(0, -18, 48, startAng, endAng);
           ctx.stroke();
 
-          // Short dotted aim guide line
           ctx.strokeStyle = c.color;
           ctx.lineWidth = 2.5;
           ctx.setLineDash([5, 5]);
@@ -1228,7 +986,6 @@ export function BattlefieldCanvas({
         ctx.fillStyle = hpRatio > 0.45 ? '#22c55e' : hpRatio > 0.22 ? '#f59e0b' : '#ef4444';
         ctx.fillRect(-barW / 2, plateY, barW * hpRatio, barH);
 
-        // Active indicator bounce arrow
         if (isActive) {
           const bob = Math.sin(now * 0.008) * 4;
           ctx.fillStyle = '#fde047';
@@ -1258,28 +1015,17 @@ export function BattlefieldCanvas({
         ctx.restore();
       }
 
-      // 7. Flying Projectiles
-      if (w.animResolutionId) {
-        for (const ap of w.animProjectiles) {
-          const localT = w.animTimeSec - ap.seed.launchDelaySec;
-          if (localT < 0 || ap.impacted) continue;
-          const idx = Math.min(ap.path.length - 2, Math.floor(localT * 60));
-          const p0 = ap.path[Math.max(0, idx)];
-          const p1 = ap.path[Math.min(ap.path.length - 1, idx + 1)];
-          if (!p0 || !p1) continue;
-          const frac = Math.max(0, Math.min(1, localT * 60 - Math.max(0, idx)));
-          const px = p0.x + (p1.x - p0.x) * frac;
-          const py = p0.y + (p1.y - p0.y) * frac;
-          const angle = Math.atan2(p1.y - p0.y, p1.x - p0.x);
-
-          ctx.save();
-          ctx.translate(px, py);
-          drawCustomProjectile(ctx, ap.seed, angle, now);
-          ctx.restore();
-        }
+      // 7. Live In-Flight Projectiles
+      for (const p of liveProjectiles) {
+        if (!p.launched || p.impacted) continue;
+        const angle = Math.atan2(p.vy, p.vx);
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        drawCustomProjectile(ctx, p.seed, angle, now);
+        ctx.restore();
       }
 
-      // 8. Orbital Beams, Fireballs, Shockwaves, Lightning, Particles & Floating Texts
+      // 8. Beams, Lightning, Fireballs, Shockwaves, Particles & Floating Texts
       for (const b of w.beams) {
         const a = Math.max(0, b.life / b.maxLife);
         ctx.save();

@@ -5,6 +5,7 @@ import type {
   MatchStateSnapshot,
   TankId,
   TeamMode,
+  TurnLaunchPayload,
   TurnResolution,
   WeaponSlot,
 } from './types.js';
@@ -101,6 +102,7 @@ export type ServerMessage =
     }
   | { type: 'aim_updated'; slotIndex: number; facing: 1 | -1; aimAngleDeg: number; weaponSlot: WeaponSlot }
   | { type: 'item_used'; slotIndex: number; itemId: ItemId; hp: number; delay: number }
+  | ({ type: 'turn_launched' } & TurnLaunchPayload)
   | { type: 'turn_resolved'; resolution: TurnResolution; state: RoomState }
   | { type: 'turn_timer'; activeSlotIndex: number | null; timeLeftSec: number }
   | { type: 'chat_msg'; sender: string; color: string; text: string; ts: number }

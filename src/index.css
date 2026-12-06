@@ -62,3 +62,42 @@ button:active:not(:disabled) {
   transform: scale(0.96);
   transition: transform 0.08s ease;
 }
+
+@keyframes orbWaveDrift {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+@keyframes orbBubbleRise {
+  0% {
+    transform: translateY(0) scale(0.8);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.75;
+  }
+  100% {
+    transform: translateY(-42px) scale(1.15);
+    opacity: 0;
+  }
+}
+
+.hp-orb-wave {
+  animation: orbWaveDrift 2.8s linear infinite;
+}
+
+.hp-orb-bubble-1 {
+  animation: orbBubbleRise 2.4s ease-in infinite;
+}
+
+.hp-orb-bubble-2 {
+  animation: orbBubbleRise 3.1s ease-in 0.9s infinite;
+}
+
+.hp-orb-bubble-3 {
+  animation: orbBubbleRise 2.7s ease-in 1.6s infinite;
+}

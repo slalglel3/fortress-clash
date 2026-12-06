@@ -7,15 +7,18 @@ import { BattleScreen } from './components/BattleScreen';
 import { OnlineLobbyScreen } from './components/OnlineLobbyScreen';
 import { SkirmishModal } from './components/SkirmishModal';
 import { TankGuideModal } from './components/TankGuideModal';
+import { TankSelectModal } from './components/TankSelectModal';
 import { computeAiTurnPlan } from './engine/ai';
 import { FortressMatch } from './engine/gameEngine';
 import type { RoomState, RoomSummary } from './engine/protocol';
-import { TANK_LIST } from './engine/tanks';
+import { TANK_LIST, TANKS } from './engine/tanks';
 import type {
   CombatantConfig,
   ItemId,
   MapId,
   MatchStateSnapshot,
+  MatchStepEvent,
+  TankId,
   TeamMode,
   TurnResolution,
   WeaponSlot,
@@ -23,25 +26,50 @@ import type {
 import { FortressWsClient } from './net/fortressClient';
 
 type ScreenView = 'home' | 'online_lobby' | 'local_battle' | 'online_battle';
+const SAVED_TANK_STORAGE_KEY = 'fortress_clash_selected_tank';
+
+function getInitialSelectedTank(): TankId {
+  try {
+    const saved = localStorage.getItem(SAVED_TANK_STORAGE_KEY) as TankId | null;
+    if (saved && saved in TANKS) return saved;
+  } catch {
+    // Ignore storage access failures
+  }
+  return 'titan';
+}
 
 export function App() {
   const [screen, setScreen] = useState<ScreenView>('home');
   const [showSkirmish, setShowSkirmish] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
+  const [homeTankPickerOpen, setHomeTankPickerOpen] = useState(false);
+  const [selectedTankId, setSelectedTankId] = useState<TankId>(getInitialSelectedTank);
   const [soundOn, setSoundOn] = useState(() => sound.isEnabled());
   const [assets, setAssets] = useState<LoadedAssets | null>(null);
 
+  const updateSelectedTankId = useCallback((tankId: TankId) => {
+    setSelectedTankId(tankId);
+    try {
+      localStorage.setItem(SAVED_TANK_STORAGE_KEY, tankId);
+    } catch {
+      // Ignore storage access failures
+    }
+  }, []);
+
   // Local Match State
   const localMatchRef = useRef<FortressMatch | null>(null);
+  const localEventsRef = useRef<MatchStepEvent[]>([]);
   const localConfigRef = useRef<{ mapId: MapId; teamMode: TeamMode; combatants: CombatantConfig[] } | null>(null);
   const [localSnapshot, setLocalSnapshot] = useState<MatchStateSnapshot | null>(null);
-  const [localPendingRes, setLocalPendingRes] = useState<TurnResolution | null>(null);
 
-  // Online WebSocket Client State
+  // Online WebSocket Client State & Live Mirror Match
   const wsClient = useMemo(() => new FortressWsClient(), []);
+  const onlineMirrorRef = useRef<FortressMatch | null>(null);
+  const onlineEventsRef = useRef<MatchStepEvent[]>([]);
+  const onlinePendingResolvedRef = useRef<{ resolution: TurnResolution; state: RoomState } | null>(null);
   const [rooms, setRooms] = useState<RoomSummary[]>([]);
   const [onlineRoom, setOnlineRoom] = useState<RoomState | null>(null);
-  const [onlinePendingRes, setOnlinePendingRes] = useState<TurnResolution | null>(null);
+  const [onlineSnapshot, setOnlineSnapshot] = useState<MatchStateSnapshot | null>(null);
   const [chatLog, setChatLog] = useState<Array<{ sender: string; color: string; text: string; ts: number }>>([]);
 
   // Preload extracted tank, prop & background assets
@@ -54,6 +82,10 @@ export function App() {
     let handler: { remove: () => Promise<void> } | null = null;
     try {
       CapApp.addListener('backButton', () => {
+        if (homeTankPickerOpen) {
+          setHomeTankPickerOpen(false);
+          return;
+        }
         if (showGuide) {
           setShowGuide(false);
           return;
@@ -64,16 +96,19 @@ export function App() {
         }
         if (screen === 'local_battle') {
           localMatchRef.current = null;
+          localEventsRef.current = [];
           setLocalSnapshot(null);
-          setLocalPendingRes(null);
           setScreen('home');
           return;
         }
         if (screen === 'online_battle' || screen === 'online_lobby') {
           if (onlineRoom) {
             wsClient.send({ type: 'leave_room' });
+            onlineMirrorRef.current = null;
+            onlineEventsRef.current = [];
+            onlinePendingResolvedRef.current = null;
             setOnlineRoom(null);
-            setOnlinePendingRes(null);
+            setOnlineSnapshot(null);
             setScreen('online_lobby');
           } else {
             wsClient.disconnect();
@@ -94,84 +129,129 @@ export function App() {
         handler.remove().catch(() => {});
       }
     };
-  }, [screen, showGuide, showSkirmish, onlineRoom, wsClient]);
+  }, [screen, homeTankPickerOpen, showGuide, showSkirmish, onlineRoom, wsClient]);
 
   // Subscribe to WebSocket Server Events
   useEffect(() => {
+    const syncOnlineFromState = (roomState: RoomState) => {
+      setOnlineRoom(roomState);
+      if (roomState.phase === 'battle' && roomState.match) {
+        onlineMirrorRef.current = FortressMatch.fromSnapshot(roomState.match);
+        setOnlineSnapshot(roomState.match);
+      } else {
+        onlineMirrorRef.current = null;
+        setOnlineSnapshot(null);
+      }
+    };
+
     return wsClient.onMessage((msg) => {
       if (msg.type === 'room_list') {
         setRooms(msg.rooms);
       } else if (msg.type === 'room_joined') {
-        setOnlineRoom(msg.state);
         setChatLog([]);
+        syncOnlineFromState(msg.state);
         if (msg.state.phase === 'battle' && msg.state.match) {
           setScreen('online_battle');
         }
       } else if (msg.type === 'room_left') {
+        onlineMirrorRef.current = null;
+        onlineEventsRef.current = [];
+        onlinePendingResolvedRef.current = null;
         setOnlineRoom(null);
-        setOnlinePendingRes(null);
+        setOnlineSnapshot(null);
         if (screen === 'online_battle') setScreen('online_lobby');
       } else if (msg.type === 'room_state') {
         setOnlineRoom(msg.state);
         if (msg.state.phase === 'battle' && msg.state.match) {
+          if (!onlineMirrorRef.current || onlineMirrorRef.current.phase !== 'resolving') {
+            onlineMirrorRef.current = FortressMatch.fromSnapshot(msg.state.match);
+            setOnlineSnapshot(msg.state.match);
+          }
           setScreen('online_battle');
         } else if (msg.state.phase === 'lobby' && screen === 'online_battle') {
-          setOnlinePendingRes(null);
+          onlineMirrorRef.current = null;
+          onlinePendingResolvedRef.current = null;
+          setOnlineSnapshot(null);
           setScreen('online_lobby');
         }
       } else if (msg.type === 'tank_moved') {
-        setOnlineRoom((prev) => {
-          if (!prev?.match) return prev;
+        if (onlineMirrorRef.current) {
+          const t = onlineMirrorRef.current.combatants.find((c) => c.slotIndex === msg.slotIndex);
+          if (t) {
+            t.x = msg.x;
+            t.y = msg.y;
+            t.facing = msg.facing;
+            t.fuel = msg.fuel;
+            t.slopeDeg = msg.slopeDeg;
+            t.alive = msg.alive;
+            t.deathReason = msg.deathReason;
+          }
+          onlineMirrorRef.current.winnerTeam = msg.winnerTeam;
+          onlineMirrorRef.current.winnerLabel = msg.winnerLabel;
+        }
+        setOnlineSnapshot((prev) => {
+          if (!prev) return prev;
           return {
             ...prev,
-            match: {
-              ...prev.match,
-              winnerTeam: msg.winnerTeam,
-              winnerLabel: msg.winnerLabel,
-              combatants: prev.match.combatants.map((c) =>
-                c.slotIndex === msg.slotIndex
-                  ? {
-                      ...c,
-                      x: msg.x,
-                      y: msg.y,
-                      facing: msg.facing,
-                      fuel: msg.fuel,
-                      slopeDeg: msg.slopeDeg,
-                      alive: msg.alive,
-                      deathReason: msg.deathReason,
-                    }
-                  : c,
-              ),
-            },
+            winnerTeam: msg.winnerTeam,
+            winnerLabel: msg.winnerLabel,
+            combatants: prev.combatants.map((c) =>
+              c.slotIndex === msg.slotIndex
+                ? {
+                    ...c,
+                    x: msg.x,
+                    y: msg.y,
+                    facing: msg.facing,
+                    fuel: msg.fuel,
+                    slopeDeg: msg.slopeDeg,
+                    alive: msg.alive,
+                    deathReason: msg.deathReason,
+                  }
+                : c,
+            ),
           };
         });
       } else if (msg.type === 'aim_updated') {
-        setOnlineRoom((prev) => {
-          if (!prev?.match) return prev;
+        onlineMirrorRef.current?.setAim(msg.slotIndex, {
+          facing: msg.facing,
+          aimAngleDeg: msg.aimAngleDeg,
+          weaponSlot: msg.weaponSlot,
+        });
+        setOnlineSnapshot((prev) => {
+          if (!prev) return prev;
           return {
             ...prev,
-            match: {
-              ...prev.match,
-              combatants: prev.match.combatants.map((c) =>
-                c.slotIndex === msg.slotIndex
-                  ? { ...c, facing: msg.facing, aimAngleDeg: msg.aimAngleDeg, selectedWeapon: msg.weaponSlot }
-                  : c,
-              ),
-            },
+            combatants: prev.combatants.map((c) =>
+              c.slotIndex === msg.slotIndex
+                ? { ...c, facing: msg.facing, aimAngleDeg: msg.aimAngleDeg, selectedWeapon: msg.weaponSlot }
+                : c,
+            ),
           };
         });
+      } else if (msg.type === 'turn_launched') {
+        if (onlineMirrorRef.current) {
+          onlinePendingResolvedRef.current = null;
+          const evs = onlineMirrorRef.current.beginFromLaunch(msg);
+          onlineEventsRef.current.push(...evs);
+          setOnlineSnapshot(onlineMirrorRef.current.getSnapshot());
+        }
       } else if (msg.type === 'turn_resolved') {
-        setOnlineRoom(msg.state);
-        setOnlinePendingRes(msg.resolution);
+        const mirror = onlineMirrorRef.current;
+        if (mirror && mirror.phase === 'resolving') {
+          onlinePendingResolvedRef.current = { resolution: msg.resolution, state: msg.state };
+        } else {
+          onlinePendingResolvedRef.current = null;
+          syncOnlineFromState(msg.state);
+        }
       } else if (msg.type === 'turn_timer') {
-        setOnlineRoom((prev) => {
-          if (!prev?.match) return prev;
+        if (onlineMirrorRef.current) {
+          onlineMirrorRef.current.turnTimeLeftSec = msg.timeLeftSec;
+        }
+        setOnlineSnapshot((prev) => {
+          if (!prev) return prev;
           return {
             ...prev,
-            match: {
-              ...prev.match,
-              turnTimeLeftSec: msg.timeLeftSec,
-            },
+            turnTimeLeftSec: msg.timeLeftSec,
           };
         });
       } else if (msg.type === 'chat_msg') {
@@ -182,10 +262,82 @@ export function App() {
     });
   }, [wsClient, screen]);
 
+  // Real-time 60fps OO Simulation Loop during 'resolving' phase (Local & Online mirror)
+  const activeResolvingPhase =
+    screen === 'local_battle'
+      ? localSnapshot?.phase === 'resolving'
+      : screen === 'online_battle'
+        ? onlineSnapshot?.phase === 'resolving'
+        : false;
+
+  useEffect(() => {
+    if (!activeResolvingPhase) return;
+    let rafId = 0;
+    let lastTs = performance.now();
+
+    const tickSim = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+      lastTs = now;
+
+      const isLocal = screen === 'local_battle';
+      const match = isLocal ? localMatchRef.current : onlineMirrorRef.current;
+      const evQueue = isLocal ? localEventsRef.current : onlineEventsRef.current;
+      if (!match) return;
+
+      const stepRes = match.stepSimulation(dt);
+      if (stepRes.events.length > 0) {
+        evQueue.push(...stepRes.events);
+      }
+
+      if (isLocal) {
+        if (stepRes.stateChanged) {
+          setLocalSnapshot(match.getSnapshot());
+        }
+        if (match.phase === 'resolving') {
+          rafId = requestAnimationFrame(tickSim);
+        }
+      } else {
+        if (stepRes.turnFinished) {
+          const pending = onlinePendingResolvedRef.current;
+          if (pending?.state.match) {
+            onlinePendingResolvedRef.current = null;
+            // Preserve local pre-aim overrides if user adjusted aim/weapon during flight
+            const mySlot = wsClient.mySlotIndex;
+            const localMe = mySlot !== null ? match.combatants.find((c) => c.slotIndex === mySlot) : null;
+            const nextMatch = FortressMatch.fromSnapshot(pending.state.match);
+            if (localMe && localMe.alive) {
+              nextMatch.setAim(localMe.slotIndex, {
+                facing: localMe.facing,
+                aimAngleDeg: localMe.aimAngleDeg,
+                weaponSlot: localMe.selectedWeapon,
+              });
+            }
+            onlineMirrorRef.current = nextMatch;
+            setOnlineRoom(pending.state);
+            setOnlineSnapshot(nextMatch.getSnapshot());
+          } else {
+            // Keep mirror snapshot synced until authoritative turn_resolved arrives from server
+            setOnlineSnapshot(match.getSnapshot());
+          }
+          return;
+        }
+        if (stepRes.stateChanged) {
+          setOnlineSnapshot(match.getSnapshot());
+        }
+        if (match.phase === 'resolving') {
+          rafId = requestAnimationFrame(tickSim);
+        }
+      }
+    };
+
+    rafId = requestAnimationFrame(tickSim);
+    return () => cancelAnimationFrame(rafId);
+  }, [activeResolvingPhase, screen, wsClient]);
+
   // Local AI & Turn Timer Loop
   useEffect(() => {
     if (screen !== 'local_battle' || !localMatchRef.current || !localSnapshot) return;
-    if (localSnapshot.phase !== 'aiming' || localPendingRes !== null) return;
+    if (localSnapshot.phase !== 'aiming') return;
 
     const match = localMatchRef.current;
     const active = match.getActiveCombatant();
@@ -211,15 +363,15 @@ export function App() {
           setLocalSnapshot(m.getSnapshot());
           return;
         }
-        const res = m.fireActiveTank(aiTank.slotIndex, {
+        const started = m.beginFire(aiTank.slotIndex, {
           power: plan.power,
           angleDeg: plan.angleDeg,
           facing: plan.facing,
           weaponSlot: plan.weaponSlot,
         });
-        if (res) {
+        if (started) {
+          localEventsRef.current.push(...started.events);
           setLocalSnapshot(m.getSnapshot());
-          setLocalPendingRes(res);
         }
       }, 750);
       return () => window.clearTimeout(timer);
@@ -233,10 +385,10 @@ export function App() {
       if (m.turnTimeLeftSec <= 0) {
         const cur = m.getActiveCombatant();
         if (cur) {
-          const res = m.passTurn(cur.slotIndex);
-          if (res) {
+          const started = m.beginPassTurn(cur.slotIndex);
+          if (started) {
+            localEventsRef.current.push(...started.events);
             setLocalSnapshot(m.getSnapshot());
-            setLocalPendingRes(res);
             return;
           }
         }
@@ -244,7 +396,7 @@ export function App() {
       setLocalSnapshot(m.getSnapshot());
     }, 1000);
     return () => window.clearInterval(interval);
-  }, [screen, localSnapshot?.turnNumber, localSnapshot?.activeSlotIndex, localSnapshot?.phase, localPendingRes]);
+  }, [screen, localSnapshot?.turnNumber, localSnapshot?.activeSlotIndex, localSnapshot?.phase]);
 
   const startLocalMatch = useCallback(
     (opts: { mapId: MapId; teamMode: TeamMode; combatants: CombatantConfig[] }) => {
@@ -257,7 +409,7 @@ export function App() {
         combatants: opts.combatants,
       });
       localMatchRef.current = match;
-      setLocalPendingRes(null);
+      localEventsRef.current = [];
       setLocalSnapshot(match.getSnapshot());
       setShowSkirmish(false);
       setScreen('local_battle');
@@ -277,12 +429,10 @@ export function App() {
   }, []);
 
   const handleLocalAim = useCallback(
-    (updates: { facing?: 1 | -1; aimAngleDeg?: number; weaponSlot?: WeaponSlot }) => {
+    (slotIndex: number, updates: { facing?: 1 | -1; aimAngleDeg?: number; weaponSlot?: WeaponSlot }) => {
       const m = localMatchRef.current;
       if (!m) return;
-      const active = m.getActiveCombatant();
-      if (!active) return;
-      if (m.setAim(active.slotIndex, updates)) {
+      if (m.setAim(slotIndex, updates)) {
         setLocalSnapshot(m.getSnapshot());
       }
     },
@@ -305,10 +455,10 @@ export function App() {
       if (!m) return;
       const active = m.getActiveCombatant();
       if (!active) return;
-      const res = m.fireActiveTank(active.slotIndex, params);
-      if (res) {
+      const started = m.beginFire(active.slotIndex, params);
+      if (started) {
+        localEventsRef.current.push(...started.events);
         setLocalSnapshot(m.getSnapshot());
-        setLocalPendingRes(res);
       }
     },
     [],
@@ -319,10 +469,10 @@ export function App() {
     if (!m) return;
     const active = m.getActiveCombatant();
     if (!active) return;
-    const res = m.passTurn(active.slotIndex);
-    if (res) {
+    const started = m.beginPassTurn(active.slotIndex);
+    if (started) {
+      localEventsRef.current.push(...started.events);
       setLocalSnapshot(m.getSnapshot());
-      setLocalPendingRes(res);
     }
   }, []);
 
@@ -332,47 +482,56 @@ export function App() {
         mode="local"
         snapshot={localSnapshot}
         mySlotIndex={null}
-        pendingResolution={localPendingRes}
         assets={assets}
+        liveMatchRef={localMatchRef}
+        eventQueueRef={localEventsRef}
         onMove={handleLocalMove}
         onAimChange={handleLocalAim}
         onUseItem={handleLocalItem}
         onFire={handleLocalFire}
         onPassTurn={handleLocalPass}
-        onAnimationComplete={() => setLocalPendingRes(null)}
         onRematch={() => {
           if (localConfigRef.current) startLocalMatch(localConfigRef.current);
         }}
         onExit={() => {
           localMatchRef.current = null;
+          localEventsRef.current = [];
           setLocalSnapshot(null);
-          setLocalPendingRes(null);
           setScreen('home');
         }}
       />
     );
   }
 
-  if (screen === 'online_battle' && onlineRoom?.match) {
+  if (screen === 'online_battle' && onlineRoom && onlineSnapshot) {
     return (
       <BattleScreen
         mode="online"
-        snapshot={onlineRoom.match}
+        snapshot={onlineSnapshot}
         mySlotIndex={wsClient.mySlotIndex}
-        pendingResolution={onlinePendingRes}
         assets={assets}
+        liveMatchRef={onlineMirrorRef}
+        eventQueueRef={onlineEventsRef}
         isHost={onlineRoom.hostPlayerId === wsClient.playerId}
         onMove={(dir, dtSec) => wsClient.send({ type: 'battle_move', dir, dtSec })}
-        onAimChange={(updates) => wsClient.send({ type: 'battle_aim', ...updates })}
+        onAimChange={(slotIndex, updates) => {
+          onlineMirrorRef.current?.setAim(slotIndex, updates);
+          if (onlineMirrorRef.current) {
+            setOnlineSnapshot(onlineMirrorRef.current.getSnapshot());
+          }
+          wsClient.send({ type: 'battle_aim', ...updates });
+        }}
         onUseItem={(itemId) => wsClient.send({ type: 'battle_item', itemId })}
         onFire={(params) => wsClient.send({ type: 'battle_fire', ...params })}
         onPassTurn={() => wsClient.send({ type: 'battle_pass' })}
-        onAnimationComplete={() => setOnlinePendingRes(null)}
         onRematch={() => wsClient.send({ type: 'return_to_lobby' })}
         onExit={() => {
           wsClient.send({ type: 'leave_room' });
+          onlineMirrorRef.current = null;
+          onlineEventsRef.current = [];
+          onlinePendingResolvedRef.current = null;
           setOnlineRoom(null);
-          setOnlinePendingRes(null);
+          setOnlineSnapshot(null);
           setScreen('online_lobby');
         }}
       />
@@ -386,6 +545,8 @@ export function App() {
         room={onlineRoom}
         rooms={rooms}
         chatLog={chatLog}
+        defaultTankId={selectedTankId}
+        onDefaultTankChange={updateSelectedTankId}
         onBack={() => {
           wsClient.disconnect();
           setScreen('home');
@@ -472,50 +633,116 @@ export function App() {
         </p>
       </div>
 
-      {/* 12 Tanks Showcase Strip (Quarter-View Selection Art) */}
+      {/* 12 Tanks Showcase Strip (Click to Open Tank Select & Stats Popup) */}
       <div
         style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(88px, 1fr))',
+          display: 'flex',
+          flexDirection: 'column',
           gap: '8px',
-          maxWidth: '620px',
+          maxWidth: '640px',
           width: '100%',
-          background: 'rgba(15, 23, 42, 0.58)',
-          border: '1px solid rgba(148, 163, 184, 0.22)',
+          background: 'rgba(15, 23, 42, 0.68)',
+          border: '1px solid rgba(148, 163, 184, 0.25)',
           borderRadius: '16px',
           padding: '10px 12px',
         }}
       >
-        {TANK_LIST.map((t) => (
-          <div
-            key={t.id}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '8px',
+            flexWrap: 'wrap',
+          }}
+        >
+          <span style={{ fontSize: '12px', fontWeight: 800, color: '#cbd5e1' }}>
+            출격 탱크 선택 ({TANK_LIST.length}종)
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              sound.playClick();
+              setHomeTankPickerOpen(true);
+            }}
             style={{
-              display: 'flex',
-              flexDirection: 'column',
+              display: 'inline-flex',
               alignItems: 'center',
-              gap: '2px',
+              gap: '6px',
+              padding: '3px 10px',
+              borderRadius: '999px',
+              background: 'rgba(234, 179, 8, 0.16)',
+              border: '1px solid #fbbf24',
+              fontSize: '11.5px',
+              fontWeight: 900,
+              color: '#fef08a',
             }}
           >
-            <div
-              style={{
-                width: '64px',
-                height: '44px',
-                minWidth: '64px',
-                minHeight: '44px',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <img
-                src={`/assets/tanks/${t.id}_quarter.png`}
-                alt={t.name}
-                style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}
-              />
-            </div>
-            <span style={{ fontSize: '10.5px', fontWeight: 800, color: '#e2e8f0', whiteSpace: 'nowrap' }}>{t.name}</span>
-          </div>
-        ))}
+            <span>내 탱크: {TANKS[selectedTankId].name}</span>
+            <span style={{ color: '#fbbf24' }}>능력치·변경 ▸</span>
+          </button>
+        </div>
+
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(84px, 1fr))',
+            gap: '6px',
+          }}
+        >
+          {TANK_LIST.map((t) => {
+            const isSelected = t.id === selectedTankId;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => {
+                  sound.playClick();
+                  updateSelectedTankId(t.id);
+                  setHomeTankPickerOpen(true);
+                }}
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  gap: '2px',
+                  padding: '4px',
+                  borderRadius: '10px',
+                  background: isSelected ? 'rgba(250, 204, 21, 0.16)' : 'rgba(30, 41, 59, 0.45)',
+                  border: isSelected ? '1.5px solid #fbbf24' : '1px solid rgba(148, 163, 184, 0.14)',
+                }}
+              >
+                <div
+                  style={{
+                    width: '60px',
+                    height: '42px',
+                    minWidth: '60px',
+                    minHeight: '42px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <img
+                    src={`/assets/tanks/${t.id}_quarter.png`}
+                    alt={t.name}
+                    style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}
+                  />
+                </div>
+                <span
+                  style={{
+                    fontSize: '10.5px',
+                    fontWeight: 800,
+                    color: isSelected ? '#fef08a' : '#e2e8f0',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {t.name}
+                </span>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Main Action Buttons */}
@@ -531,14 +758,28 @@ export function App() {
         <button
           onClick={() => {
             sound.playClick();
+            const pickAlt = (idx: number): TankId =>
+              TANK_LIST[(TANK_LIST.findIndex((t) => t.id === selectedTankId) + idx) % TANK_LIST.length].id;
+            const p1Tank = pickAlt(1);
+            const p2Tank = pickAlt(2);
+            const p3Tank = pickAlt(6);
             startLocalMatch({
               mapId: 'sky_citadel',
               teamMode: 'teams2',
               combatants: [
-                { slotIndex: 0, id: 'p0', name: '나 (타이탄)', kind: 'human', aiDifficulty: 'normal', tankId: 'titan', team: 0, color: '#38bdf8' },
-                { slotIndex: 1, id: 'p1', name: 'AI 베놈', kind: 'ai', aiDifficulty: 'normal', tankId: 'venom', team: 1, color: '#fb7185' },
-                { slotIndex: 2, id: 'p2', name: 'AI 볼트', kind: 'ai', aiDifficulty: 'normal', tankId: 'bolt', team: 0, color: '#38bdf8' },
-                { slotIndex: 3, id: 'p3', name: 'AI 피닉스IX', kind: 'ai', aiDifficulty: 'normal', tankId: 'phoenix', team: 1, color: '#fb7185' },
+                {
+                  slotIndex: 0,
+                  id: 'p0',
+                  name: `나 (${TANKS[selectedTankId].name})`,
+                  kind: 'human',
+                  aiDifficulty: 'normal',
+                  tankId: selectedTankId,
+                  team: 0,
+                  color: '#38bdf8',
+                },
+                { slotIndex: 1, id: 'p1', name: `AI ${TANKS[p1Tank].name}`, kind: 'ai', aiDifficulty: 'normal', tankId: p1Tank, team: 1, color: '#fb7185' },
+                { slotIndex: 2, id: 'p2', name: `AI ${TANKS[p2Tank].name}`, kind: 'ai', aiDifficulty: 'normal', tankId: p2Tank, team: 0, color: '#38bdf8' },
+                { slotIndex: 3, id: 'p3', name: `AI ${TANKS[p3Tank].name}`, kind: 'ai', aiDifficulty: 'normal', tankId: p3Tank, team: 1, color: '#fb7185' },
               ],
             });
           }}
@@ -629,12 +870,27 @@ export function App() {
 
       {showSkirmish && (
         <SkirmishModal
+          defaultTankId={selectedTankId}
+          onDefaultTankChange={updateSelectedTankId}
           onClose={() => setShowSkirmish(false)}
           onStart={startLocalMatch}
         />
       )}
 
       {showGuide && <TankGuideModal onClose={() => setShowGuide(false)} />}
+
+      {homeTankPickerOpen && (
+        <TankSelectModal
+          initialTankId={selectedTankId}
+          title="내 탱크 선택"
+          confirmLabel="출격 확정"
+          onSelect={(tankId) => {
+            updateSelectedTankId(tankId);
+            setHomeTankPickerOpen(false);
+          }}
+          onClose={() => setHomeTankPickerOpen(false)}
+        />
+      )}
     </div>
   );
 }

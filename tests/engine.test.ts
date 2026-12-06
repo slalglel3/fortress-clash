@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { computeAiTurnPlan } from '../src/engine/ai.js';
 import { FortressMatch } from '../src/engine/gameEngine.js';
-import { buildProjectileSeeds, simulateProjectileFlight } from '../src/engine/physics.js';
+import { buildProjectileSeeds, SIM_DT, simulateProjectileFlight } from '../src/engine/physics.js';
 import { SLOT_COLORS, TANK_LIST, TANKS } from '../src/engine/tanks.js';
 import { TerrainMask } from '../src/engine/terrain.js';
 import type { CombatantConfig, MapId } from '../src/engine/types.js';
@@ -379,5 +379,268 @@ describe('FortressMatch Combat, Weapons & Items', () => {
       match.moveActiveTank(gecko.slotIndex, 1, 0.05);
     }
     expect(gecko.x).toBeLessThan(600);
+  });
+
+  it('rolls smoothly over small pebbles <= 12px despite steep local cell edges', () => {
+    const match = new FortressMatch({
+      seed: 3030,
+      mapId: 'sky_citadel',
+      teamMode: 'ffa',
+      combatants: [
+        { slotIndex: 0, id: 'h', name: 'Hammer', kind: 'human', aiDifficulty: 'normal', tankId: 'hammer', team: 0, color: '#38bdf8' },
+        { slotIndex: 1, id: 'v', name: 'Venom', kind: 'ai', aiDifficulty: 'normal', tankId: 'venom', team: 1, color: '#84cc16' },
+      ],
+    });
+
+    const t = match.terrain;
+    t.cells.fill(0);
+    for (let cx = 0; cx < t.cols; cx++) {
+      const wx = cx * t.cellSize;
+      // Flat floor at y=600 with a sharp 90deg 10px tall, 12px wide pebble at x=450..462
+      const surfaceY = wx >= 450 && wx <= 462 ? 590 : 600;
+      const topCy = Math.floor(surfaceY / t.cellSize);
+      for (let cy = topCy; cy < t.rows; cy++) {
+        t.cells[cy * t.cols + cx] = 1;
+      }
+    }
+
+    const hammer = match.combatants[0]; // lowest climbAngleDeg = 44
+    hammer.x = 434;
+    hammer.y = 600;
+    hammer.fuel = hammer.fuelMax;
+    match.activeSlotIndex = hammer.slotIndex;
+    match.phase = 'aiming';
+
+    let climbedBump = false;
+    for (let i = 0; i < 20; i++) {
+      match.moveActiveTank(hammer.slotIndex, 1, 0.05);
+      if (hammer.y <= 590) climbedBump = true;
+    }
+    expect(climbedBump).toBe(true);
+    expect(hammer.x).toBeGreaterThan(470);
+    expect(hammer.y).toBe(600);
+  });
+
+  it('guides homing missiles consistently on close passes without curving from far outside seeker range', () => {
+    const match = new FortressMatch({
+      seed: 4040,
+      mapId: 'sky_citadel',
+      teamMode: 'ffa',
+      combatants: [
+        { slotIndex: 0, id: 's', name: 'Spectre', kind: 'human', aiDifficulty: 'normal', tankId: 'spectre', team: 0, color: '#94a3b8' },
+        { slotIndex: 1, id: 't', name: 'Titan', kind: 'ai', aiDifficulty: 'normal', tankId: 'titan', team: 1, color: '#3b82f6' },
+      ],
+    });
+
+    const t = match.terrain;
+    t.cells.fill(0);
+    for (let cx = 0; cx < t.cols; cx++) {
+      for (let cy = Math.floor(700 / t.cellSize); cy < t.rows; cy++) {
+        t.cells[cy * t.cols + cx] = 1;
+      }
+    }
+
+    const shooter = match.combatants[0];
+    const target = match.combatants[1];
+    shooter.x = 400;
+    shooter.y = 700;
+
+    // 1) Find ballistic landing point of a medium-high shot, then place target slightly off-path (90px short/above)
+    const testSeed = buildProjectileSeeds(shooter, 2, 58, 52, 1, null, 1)[0];
+    const farTargetOff = { ...target, x: 1850, y: 700 };
+    const ballisticFlight = simulateProjectileFlight(testSeed, t, [shooter, farTargetOff], 0, false);
+
+    // Target 95px before ballistic landing point -> well inside 250px seeker envelope, even at high speed
+    const nearTarget = { ...target, x: ballisticFlight.impact.x - 95, y: 700 };
+    const homingHitFlight = simulateProjectileFlight(testSeed, t, [shooter, nearTarget], 0, false);
+    expect(homingHitFlight.impact.damageEvents.some((d) => d.targetSlotIndex === nearTarget.slotIndex)).toBe(true);
+    expect(Math.abs(homingHitFlight.impact.x - nearTarget.x)).toBeLessThan(36);
+
+    // 2) Ultra-close flyby: place enemy just 45px past/above high-speed low arc -> still hooks cleanly instead of overshooting
+    const fastLowSeed = buildProjectileSeeds(shooter, 2, 74, 24, 1, null, 2)[0];
+    const farAway = { ...target, x: 1950, y: 700 };
+    const fastBallistic = simulateProjectileFlight(fastLowSeed, t, [shooter, farAway], 0, false);
+    const flybyPoint = fastBallistic.path[Math.floor(fastBallistic.path.length * 0.65)];
+    const closeFlybyTarget = { ...target, x: flybyPoint.x, y: flybyPoint.y + 62 };
+    const flybyFlight = simulateProjectileFlight(fastLowSeed, t, [shooter, closeFlybyTarget], 0, false);
+    expect(flybyFlight.impact.damageEvents.some((d) => d.targetSlotIndex === closeFlybyTarget.slotIndex)).toBe(true);
+
+    // 3) Target well outside 250px seeker envelope (340px away from entire path) -> stays pure ballistic
+    const distantTarget = { ...target, x: ballisticFlight.impact.x + 340, y: 700 };
+    const unbentFlight = simulateProjectileFlight(testSeed, t, [shooter, distantTarget], 0, false);
+    expect(Math.abs(unbentFlight.impact.x - ballisticFlight.impact.x)).toBeLessThan(1.0);
+  });
+
+  it('prevents high-speed shell tunneling through ultra-thin 4px terrain walls and wall-pressed barrels', () => {
+    const match = new FortressMatch({
+      seed: 5050,
+      mapId: 'sky_citadel',
+      teamMode: 'ffa',
+      combatants: [
+        { slotIndex: 0, id: 'g', name: 'Gauss', kind: 'human', aiDifficulty: 'normal', tankId: 'gauss', team: 0, color: '#a855f7' },
+        { slotIndex: 1, id: 't', name: 'Titan', kind: 'ai', aiDifficulty: 'normal', tankId: 'titan', team: 1, color: '#3b82f6' },
+      ],
+    });
+
+    const t = match.terrain;
+    t.cells.fill(0);
+    for (let cx = 0; cx < t.cols; cx++) {
+      const wx = cx * t.cellSize;
+      // Flat floor at y=700, plus an ultra-thin 4px (2-cell) wall at x=760..763 rising up to y=300
+      const topY = wx >= 760 && wx <= 762 ? 300 : 700;
+      for (let cy = Math.floor(topY / t.cellSize); cy < t.rows; cy++) {
+        t.cells[cy * t.cols + cx] = 1;
+      }
+    }
+
+    // 1) Fire max-power (100%) fastest projectile (Gauss 1.22x speed) horizontally at the 4px thin wall
+    const gauss = match.combatants[0];
+    gauss.x = 500;
+    gauss.y = 700;
+    const maxSpeedSeed = buildProjectileSeeds(gauss, 1, 100, 12, 1, null, 1)[0];
+    const flight = simulateProjectileFlight(maxSpeedSeed, t, match.combatants, 0, false);
+    expect(flight.impact.outOfBounds).toBe(false);
+    expect(flight.impact.x).toBeGreaterThanOrEqual(758);
+    expect(flight.impact.x).toBeLessThanOrEqual(766);
+
+    // 2) Tank pressed directly against a 12px thin wall so its barrel tip extends past it -> must detonate on the wall
+    for (let cx = Math.floor(520 / t.cellSize); cx <= Math.floor(530 / t.cellSize); cx++) {
+      for (let cy = Math.floor(620 / t.cellSize); cy < t.rows; cy++) {
+        t.cells[cy * t.cols + cx] = 1;
+      }
+    }
+    gauss.x = 508;
+    gauss.y = 700;
+    gauss.facing = 1;
+    const pressedSeed = buildProjectileSeeds(gauss, 1, 80, 5, 1, null, 2)[0];
+    expect(pressedSeed.x).toBeGreaterThan(530); // muzzle tip is physically past the wall!
+    const barrelHit = simulateProjectileFlight(pressedSeed, t, match.combatants, 0, false);
+    expect(barrelHit.impact.x).toBeGreaterThanOrEqual(518);
+    expect(barrelHit.impact.x).toBeLessThanOrEqual(534);
+  });
+
+  it('defers HP reduction, craters, and gameover strictly until live projectile collision & post-impact settling', () => {
+    const match = new FortressMatch({
+      mapId: 'sky_citadel',
+      combatants: makeCombatants(2, 1),
+      seed: 101,
+    });
+    const shooter = match.combatants[match.activeSlotIndex];
+    const target = match.combatants.find((c) => c.slotIndex !== shooter.slotIndex)!;
+
+    // Flatten a clean bridge between shooter and target at moderate distance (~380px)
+    const t = match.terrain;
+    const flatY = 660;
+    for (let cx = 0; cx < t.cols; cx++) {
+      for (let cy = 0; cy < t.rows; cy++) {
+        t.cells[cy * t.cols + cx] = cy * t.cellSize >= flatY ? 1 : 0;
+      }
+    }
+    shooter.x = 500;
+    shooter.y = flatY;
+    shooter.facing = 1;
+    shooter.aimAngleDeg = 45;
+    target.x = 880;
+    target.y = flatY;
+    target.hp = 80; // low enough to die on hit
+    match.wind = 0;
+
+    // Aim cleanly onto target using a direct shot probe or physics flight, then launch live
+    const seedProbe = buildProjectileSeeds(shooter, 1, 56, 45, 1, null, 1)[0];
+    const preview = simulateProjectileFlight(seedProbe, t, match.combatants, 0, false);
+    // Re-position target cleanly on the impact X so it's a guaranteed lethal direct hit
+    target.x = preview.impact.x;
+    target.y = flatY;
+
+    const launch = match.beginFire(shooter.slotIndex, {
+      power: 56,
+      angleDeg: 45,
+      facing: 1,
+      weaponSlot: 1,
+    });
+    expect(launch).not.toBeNull();
+    expect(match.phase).toBe('resolving');
+
+    // Immediately upon firing: zero pre-calculated HP drop, craters, or gameover!
+    expect(target.hp).toBe(80);
+    expect(target.alive).toBe(true);
+    expect(match.terrain.craters.length).toBe(0);
+    expect((match.phase as string)).not.toBe('gameover');
+
+    // Mid-flight step (after 5 ticks, still in the air): HP and terrain remain untouched
+    let impacted = false;
+    let settled = false;
+    for (let i = 0; i < 6; i++) {
+      const step = match.stepSimulation(SIM_DT);
+      if (step.events.some((e) => e.kind === 'impact')) impacted = true;
+      if (step.turnFinished) settled = true;
+    }
+    expect(impacted).toBe(false);
+    expect(settled).toBe(false);
+    expect(target.hp).toBe(80);
+    expect(target.alive).toBe(true);
+    expect(match.terrain.craters.length).toBe(0);
+    expect(match.getLiveProjectiles().length).toBe(1);
+
+    // Step until actual impact occurs
+    let impactTickEvents = 0;
+    for (let guard = 0; guard < 360 && !impacted; guard++) {
+      const step = match.stepSimulation(SIM_DT);
+      for (const ev of step.events) {
+        if (ev.kind === 'impact') {
+          impacted = true;
+          impactTickEvents += 1;
+        }
+      }
+    }
+    expect(impacted).toBe(true);
+    expect(impactTickEvents).toBe(1);
+    expect(target.hp).toBe(0);
+    expect(target.alive).toBe(false);
+    expect(match.terrain.craters.length).toBe(1);
+    // Victory modal / gameover must wait for post-impact hold rather than triggering prematurely
+    expect(match.phase).toBe('resolving');
+
+    // Step through post-impact settling until turn finishes -> only now transitions to gameover
+    for (let guard = 0; guard < 240 && !settled; guard++) {
+      const step = match.stepSimulation(SIM_DT);
+      if (step.turnFinished) settled = true;
+    }
+    expect(settled).toBe(true);
+    expect(match.phase).toBe('gameover');
+    expect(match.winnerTeam).toBe(shooter.team);
+  });
+
+  it('allows waiting players to pre-aim angle/facing/weapon out of turn while blocking move and items', () => {
+    const match = new FortressMatch({
+      mapId: 'sky_citadel',
+      combatants: makeCombatants(2, 1),
+      seed: 202,
+    });
+    const activeSlot = match.activeSlotIndex;
+    const waitingSlot = match.combatants.find((c) => c.slotIndex !== activeSlot)!.slotIndex;
+    const waiting = match.combatants[waitingSlot];
+    const startX = waiting.x;
+
+    // Out-of-turn pre-aim must succeed without altering the active tank
+    const activeBefore = { ...match.combatants[activeSlot] };
+    expect(match.setAim(waitingSlot, { aimAngleDeg: 67, facing: -1, weaponSlot: 2 })).toBe(true);
+    expect(waiting.aimAngleDeg).toBe(67);
+    expect(waiting.facing).toBe(-1);
+    expect(waiting.selectedWeapon).toBe(2);
+    expect(match.combatants[activeSlot].aimAngleDeg).toBe(activeBefore.aimAngleDeg);
+    expect(match.combatants[activeSlot].selectedWeapon).toBe(activeBefore.selectedWeapon);
+
+    // Out-of-turn movement and consumable items remain strictly rejected
+    expect(match.moveActiveTank(waitingSlot, 1, 0.1)).toBe(false);
+    expect(waiting.x).toBe(startX);
+    expect(match.useItem(waitingSlot, 'power').ok).toBe(false);
+
+    // Pre-aiming also stays unlocked while shells are resolving
+    match.beginFire(activeSlot, { power: 50, angleDeg: 45, facing: 1, weaponSlot: 1 });
+    expect(match.phase).toBe('resolving');
+    expect(match.setAim(waitingSlot, { aimAngleDeg: 72, weaponSlot: 1 })).toBe(true);
+    expect(waiting.aimAngleDeg).toBe(72);
+    expect(waiting.selectedWeapon).toBe(1);
   });
 });

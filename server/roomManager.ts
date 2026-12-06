@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { computeAiTurnPlan } from '../src/engine/ai.js';
 import { DEFAULT_TURN_SECONDS, FortressMatch } from '../src/engine/gameEngine.js';
-import { simulateProjectileFlight } from '../src/engine/physics.js';
+import { SIM_DT } from '../src/engine/physics.js';
 import {
   MAX_ROOM_SLOTS,
   type ClientMessage,
@@ -33,6 +33,7 @@ interface InternalRoom {
   match: FortressMatch | null;
   resolveUntilMs: number;
   aiActionTimer: NodeJS.Timeout | null;
+  liveStepTimer: NodeJS.Timeout | null;
 }
 
 export interface RoomManagerOptions {
@@ -80,6 +81,10 @@ export class RoomManager {
       if (room.aiActionTimer) {
         clearTimeout(room.aiActionTimer);
         room.aiActionTimer = null;
+      }
+      if (room.liveStepTimer) {
+        clearInterval(room.liveStepTimer);
+        room.liveStepTimer = null;
       }
     }
   }
@@ -330,6 +335,7 @@ export class RoomManager {
       match: null,
       resolveUntilMs: 0,
       aiActionTimer: null,
+      liveStepTimer: null,
     };
 
     this.rooms.set(roomId, room);
@@ -441,6 +447,10 @@ export class RoomManager {
       if (room.aiActionTimer) {
         clearTimeout(room.aiActionTimer);
         room.aiActionTimer = null;
+      }
+      if (room.liveStepTimer) {
+        clearInterval(room.liveStepTimer);
+        room.liveStepTimer = null;
       }
       this.rooms.delete(room.roomId);
     }
@@ -602,6 +612,10 @@ export class RoomManager {
       clearTimeout(room.aiActionTimer);
       room.aiActionTimer = null;
     }
+    if (room.liveStepTimer) {
+      clearInterval(room.liveStepTimer);
+      room.liveStepTimer = null;
+    }
     room.phase = 'lobby';
     room.match = null;
     for (const s of room.slots) {
@@ -654,22 +668,23 @@ export class RoomManager {
     msg: Extract<ClientMessage, { type: 'battle_aim' }>,
   ): void {
     const room = this.getRoomAndHostCheck(client, false);
-    if (!room || !room.match) return;
-    const active = this.getActiveCombatantSlot(client, room);
-    if (!active) return;
+    if (!room || room.phase !== 'battle' || !room.match || room.match.phase === 'gameover') return;
+    const myCombatant = room.match.combatants.find((c) => c.kind === 'human' && c.id === client.id);
+    if (!myCombatant || !myCombatant.alive) return;
 
-    room.match.setAim(active.slotIndex, {
+    const ok = room.match.setAim(myCombatant.slotIndex, {
       facing: msg.facing,
       aimAngleDeg: msg.aimAngleDeg,
       weaponSlot: msg.weaponSlot,
     });
+    if (!ok) return;
 
     this.broadcastToRoom(room, {
       type: 'aim_updated',
-      slotIndex: active.slotIndex,
-      facing: active.facing,
-      aimAngleDeg: active.aimAngleDeg,
-      weaponSlot: active.selectedWeapon,
+      slotIndex: myCombatant.slotIndex,
+      facing: myCombatant.facing,
+      aimAngleDeg: myCombatant.aimAngleDeg,
+      weaponSlot: myCombatant.selectedWeapon,
     });
   }
 
@@ -701,15 +716,12 @@ export class RoomManager {
     const active = this.getActiveCombatantSlot(client, room);
     if (!active) return;
 
-    const resolution = room.match.fireActiveTank(active.slotIndex, {
+    this.startLiveOrFastFire(room, active.slotIndex, {
       power: msg.power,
       angleDeg: msg.angleDeg,
       facing: msg.facing,
       weaponSlot: msg.weaponSlot,
     });
-    if (!resolution) return;
-
-    this.afterTurnResolution(room, resolution);
   }
 
   private handleBattlePass(client: TransportClient): void {
@@ -718,33 +730,82 @@ export class RoomManager {
     const active = this.getActiveCombatantSlot(client, room);
     if (!active) return;
 
-    const resolution = room.match.passTurn(active.slotIndex);
-    if (!resolution) return;
-
-    this.afterTurnResolution(room, resolution);
+    this.startLiveOrFastPass(room, active.slotIndex);
   }
 
-  private estimateAnimationDurationMs(room: InternalRoom, resolution: TurnResolution): number {
-    if (!room.match || resolution.projectiles.length === 0) return 600;
-    let maxEndSec = 0.8;
-    for (const seed of resolution.projectiles) {
-      const flight = simulateProjectileFlight(
-        seed,
-        room.match.terrain,
-        room.match.combatants,
-        room.match.wind,
-        room.match.suddenDeath,
-      );
-      const lastPoint = flight.path[flight.path.length - 1];
-      const total = seed.launchDelaySec + (lastPoint ? lastPoint.t : 1.0);
-      if (total > maxEndSec) maxEndSec = total;
+  private startLiveOrFastFire(
+    room: InternalRoom,
+    slotIndex: number,
+    params: { power: number; angleDeg: number; facing: 1 | -1; weaponSlot: 1 | 2 },
+  ): void {
+    if (!room.match) return;
+    if (this.animationDelayScale <= 0.1) {
+      const resolution = room.match.fireActiveTank(slotIndex, params);
+      if (resolution) this.afterTurnResolution(room, resolution);
+      return;
     }
-    return Math.min(9500, Math.max(1900, Math.round((maxEndSec + 1.85) * 1000)));
+
+    const started = room.match.beginFire(slotIndex, params);
+    if (!started) return;
+
+    this.broadcastToRoom(room, { type: 'turn_launched', ...started.launch });
+    this.driveLiveMatchSimulation(room);
+  }
+
+  private startLiveOrFastPass(room: InternalRoom, slotIndex: number): void {
+    if (!room.match) return;
+    if (this.animationDelayScale <= 0.1) {
+      const resolution = room.match.passTurn(slotIndex);
+      if (resolution) this.afterTurnResolution(room, resolution);
+      return;
+    }
+
+    const started = room.match.beginPassTurn(slotIndex);
+    if (!started) return;
+
+    this.broadcastToRoom(room, { type: 'turn_launched', ...started.launch });
+    this.driveLiveMatchSimulation(room);
+  }
+
+  private driveLiveMatchSimulation(room: InternalRoom): void {
+    if (room.liveStepTimer) {
+      clearInterval(room.liveStepTimer);
+      room.liveStepTimer = null;
+    }
+    room.resolveUntilMs = Date.now() + 20000;
+    let lastTickMs = Date.now();
+
+    room.liveStepTimer = setInterval(() => {
+      if (!room.match || room.phase !== 'battle' || room.match.phase !== 'resolving') {
+        if (room.liveStepTimer) {
+          clearInterval(room.liveStepTimer);
+          room.liveStepTimer = null;
+        }
+        return;
+      }
+      const now = Date.now();
+      const dtSec = Math.min(0.05, Math.max(SIM_DT, (now - lastTickMs) / 1000));
+      lastTickMs = now;
+      const stepRes = room.match.stepSimulation(dtSec);
+      if (stepRes.turnFinished && stepRes.resolution) {
+        if (room.liveStepTimer) {
+          clearInterval(room.liveStepTimer);
+          room.liveStepTimer = null;
+        }
+        room.resolveUntilMs = Date.now() + 120;
+        this.broadcastToRoom(room, {
+          type: 'turn_resolved',
+          resolution: stepRes.resolution,
+          state: this.serializeRoom(room),
+        });
+        this.scheduleAiIfNeeded(room);
+      }
+    }, 16);
+    room.liveStepTimer.unref?.();
   }
 
   private afterTurnResolution(room: InternalRoom, resolution: TurnResolution): void {
-    const animMs = Math.round(this.estimateAnimationDurationMs(room, resolution) * this.animationDelayScale);
-    room.resolveUntilMs = Date.now() + animMs;
+    room.resolveUntilMs = Date.now() + Math.round(150 * this.animationDelayScale);
 
     this.broadcastToRoom(room, {
       type: 'turn_resolved',
@@ -765,8 +826,8 @@ export class RoomManager {
     if (!active || active.kind !== 'ai') return;
 
     const waitMs = Math.max(
-      120,
-      room.resolveUntilMs - Date.now() + Math.round(950 * this.animationDelayScale),
+      80,
+      room.resolveUntilMs - Date.now() + Math.round(650 * this.animationDelayScale),
     );
     room.aiActionTimer = setTimeout(() => {
       room.aiActionTimer = null;
@@ -794,15 +855,12 @@ export class RoomManager {
       return;
     }
 
-    const resolution = room.match.fireActiveTank(active.slotIndex, {
+    this.startLiveOrFastFire(room, active.slotIndex, {
       power: plan.power,
       angleDeg: plan.angleDeg,
       facing: plan.facing,
       weaponSlot: plan.weaponSlot,
     });
-    if (resolution) {
-      this.afterTurnResolution(room, resolution);
-    }
   }
 
   private onSecondTick(): void {
@@ -822,11 +880,8 @@ export class RoomManager {
           timeLeftSec: room.match.turnTimeLeftSec,
         });
         if (room.match.turnTimeLeftSec <= 0) {
-          const res = room.match.passTurn(active.slotIndex);
-          if (res) {
-            room.match.turnTimeLeftSec = DEFAULT_TURN_SECONDS;
-            this.afterTurnResolution(room, res);
-          }
+          room.match.turnTimeLeftSec = DEFAULT_TURN_SECONDS;
+          this.startLiveOrFastPass(room, active.slotIndex);
         }
       }
     }

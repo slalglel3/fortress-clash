@@ -2,9 +2,12 @@ import { useState } from 'react';
 import { Bot, Play, Plus, Trash2, User, X } from 'lucide-react';
 import { sound } from '../audio/soundSynth';
 import { MAP_LIST, SLOT_COLORS, TANK_LIST, TEAM_COLORS, TEAM_NAMES } from '../engine/tanks';
-import type { AiDifficulty, CombatantConfig, MapId, TeamMode } from '../engine/types';
+import type { AiDifficulty, CombatantConfig, MapId, TankId, TeamMode } from '../engine/types';
+import { TankSelectModal } from './TankSelectModal';
 
 export interface SkirmishModalProps {
+  defaultTankId?: TankId;
+  onDefaultTankChange?: (tankId: TankId) => void;
   onClose: () => void;
   onStart: (options: { mapId: MapId; teamMode: TeamMode; combatants: CombatantConfig[] }) => void;
 }
@@ -52,10 +55,18 @@ const DEFAULT_SLOTS: CombatantConfig[] = [
   },
 ];
 
-export function SkirmishModal({ onClose, onStart }: SkirmishModalProps) {
+export function SkirmishModal({
+  defaultTankId = 'titan',
+  onDefaultTankChange,
+  onClose,
+  onStart,
+}: SkirmishModalProps) {
   const [mapId, setMapId] = useState<MapId>('sky_citadel');
   const [teamMode, setTeamMode] = useState<TeamMode>('teams2');
-  const [slots, setSlots] = useState<CombatantConfig[]>(DEFAULT_SLOTS);
+  const [slots, setSlots] = useState<CombatantConfig[]>(() =>
+    DEFAULT_SLOTS.map((s, idx) => (idx === 0 ? { ...s, tankId: defaultTankId } : s)),
+  );
+  const [tankPickerIdx, setTankPickerIdx] = useState<number | null>(null);
 
   const teamLimit = teamMode === 'teams2' ? 2 : teamMode === 'teams3' ? 3 : teamMode === 'teams4' ? 4 : 8;
 
@@ -87,14 +98,6 @@ export function SkirmishModal({ onClose, onStart }: SkirmishModalProps) {
 
   const updateSlot = (idx: number, patch: Partial<CombatantConfig>) => {
     setSlots((prev) => prev.map((s, i) => (i === idx ? { ...s, ...patch } : s)));
-  };
-
-  const cycleTank = (idx: number) => {
-    sound.playClick();
-    const cur = slots[idx].tankId;
-    const curIdx = TANK_LIST.findIndex((t) => t.id === cur);
-    const next = TANK_LIST[(curIdx + 1) % TANK_LIST.length].id;
-    updateSlot(idx, { tankId: next });
   };
 
   const cycleDiff = (idx: number) => {
@@ -283,15 +286,23 @@ export function SkirmishModal({ onClose, onStart }: SkirmishModalProps) {
                   }}
                 >
                   <button
-                    onClick={() => cycleTank(idx)}
-                    title="탱크 변경"
+                    onClick={() => {
+                      sound.playClick();
+                      setTankPickerIdx(idx);
+                    }}
+                    title="클릭하여 탱크 선택 및 능력치 보기"
+                    data-testid={`skirmish-slot-tank-${idx}`}
                     style={{
-                      width: '54px',
-                      height: '44px',
-                      minWidth: '54px',
-                      minHeight: '44px',
-                      background: '#0f172a',
-                      borderRadius: '8px',
+                      position: 'relative',
+                      width: '58px',
+                      height: '48px',
+                      minWidth: '58px',
+                      minHeight: '48px',
+                      background: idx === 0
+                        ? 'radial-gradient(circle, rgba(250,204,21,0.18), #0f172a)'
+                        : '#0f172a',
+                      border: idx === 0 ? '1.5px solid #fbbf24' : '1px solid #334155',
+                      borderRadius: '10px',
                       padding: '4px',
                       display: 'flex',
                       alignItems: 'center',
@@ -303,6 +314,22 @@ export function SkirmishModal({ onClose, onStart }: SkirmishModalProps) {
                       alt={tankDef.name}
                       style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}
                     />
+                    <span
+                      style={{
+                        position: 'absolute',
+                        bottom: '-4px',
+                        right: '-4px',
+                        background: idx === 0 ? '#eab308' : '#334155',
+                        color: idx === 0 ? '#0f172a' : '#f8fafc',
+                        fontSize: '8.5px',
+                        fontWeight: 900,
+                        padding: '0 4px',
+                        borderRadius: '5px',
+                        border: '1px solid #0f172a',
+                      }}
+                    >
+                      변경
+                    </span>
                   </button>
 
                   <div style={{ flex: 1, minWidth: 0 }}>
@@ -418,6 +445,22 @@ export function SkirmishModal({ onClose, onStart }: SkirmishModalProps) {
           <span>{slots.length}인 전투 시작!</span>
         </button>
       </div>
+
+      {tankPickerIdx !== null && slots[tankPickerIdx] && (
+        <TankSelectModal
+          initialTankId={slots[tankPickerIdx].tankId}
+          title={`${slots[tankPickerIdx].name} · 탱크 선택`}
+          confirmLabel="선택 확정"
+          onSelect={(tankId) => {
+            updateSlot(tankPickerIdx, { tankId });
+            if (tankPickerIdx === 0 && slots[0].kind === 'human') {
+              onDefaultTankChange?.(tankId);
+            }
+            setTankPickerIdx(null);
+          }}
+          onClose={() => setTankPickerIdx(null)}
+        />
+      )}
     </div>
   );
 }

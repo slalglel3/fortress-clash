@@ -1,44 +1,43 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type RefObject } from 'react';
 import {
   ArrowLeft,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  ChevronUp,
   Crosshair,
   Eye,
-  Flame,
   RotateCcw,
-  SkipForward,
   Trophy,
   Volume2,
   VolumeX,
   Wind,
 } from 'lucide-react';
-import { getItemPropUrl, type LoadedAssets } from '../assets/assetLoader';
+import { type LoadedAssets } from '../assets/assetLoader';
 import { sound } from '../audio/soundSynth';
+import type { FortressMatch } from '../engine/gameEngine';
 import { ITEMS, MAPS, TANKS } from '../engine/tanks';
 import type {
   ItemId,
   MatchStateSnapshot,
-  TurnResolution,
+  MatchStepEvent,
   WeaponSlot,
 } from '../engine/types';
 import { BattlefieldCanvas } from './BattlefieldCanvas';
+import { BottomControlPanel } from './BottomControlPanel';
 
 export interface BattleScreenProps {
   mode: 'local' | 'online';
   snapshot: MatchStateSnapshot;
   mySlotIndex: number | null; // null in local multi-human pass-n-play -> controls active human
-  pendingResolution: TurnResolution | null;
   assets: LoadedAssets | null;
+  liveMatchRef: RefObject<FortressMatch | null>;
+  eventQueueRef: MutableRefObject<MatchStepEvent[]>;
   isHost?: boolean;
   onMove: (dir: -1 | 1, dtSec: number) => void;
-  onAimChange: (updates: { facing?: 1 | -1; aimAngleDeg?: number; weaponSlot?: WeaponSlot }) => void;
+  onAimChange: (
+    slotIndex: number,
+    updates: { facing?: 1 | -1; aimAngleDeg?: number; weaponSlot?: WeaponSlot },
+  ) => void;
   onUseItem: (itemId: ItemId) => void;
   onFire: (params: { power: number; angleDeg: number; facing: 1 | -1; weaponSlot: WeaponSlot }) => void;
   onPassTurn: () => void;
-  onAnimationComplete: () => void;
   onRematch?: () => void;
   onExit: () => void;
 }
@@ -47,15 +46,15 @@ export function BattleScreen({
   mode,
   snapshot,
   mySlotIndex,
-  pendingResolution,
   assets,
+  liveMatchRef,
+  eventQueueRef,
   isHost = true,
   onMove,
   onAimChange,
   onUseItem,
   onFire,
   onPassTurn,
-  onAnimationComplete,
   onRematch,
   onExit,
 }: BattleScreenProps) {
@@ -99,16 +98,29 @@ export function BattleScreen({
     return activeTank;
   }, [mode, mySlotIndex, snapshot.combatants, activeTank]);
 
-  // Determine if the local user is allowed to control the active tank right now
+  const isResolving = snapshot.phase === 'resolving';
+
+  // Determine if the local user is allowed to control the active tank right now (move, items, fire, pass)
   const canControlActive = useMemo(() => {
-    if (snapshot.phase !== 'aiming' || pendingResolution !== null || !activeTank || !activeTank.alive) {
+    if (snapshot.phase !== 'aiming' || !activeTank || !activeTank.alive) {
       return false;
     }
     if (mode === 'local') {
       return activeTank.kind === 'human';
     }
     return activeTank.kind === 'human' && activeTank.slotIndex === mySlotIndex;
-  }, [snapshot.phase, pendingResolution, activeTank, mode, mySlotIndex]);
+  }, [snapshot.phase, activeTank, mode, mySlotIndex]);
+
+  // Allow angle adjustment, facing flip, and weapon selection on the player's own alive tank even during other tanks' turns or flight resolution
+  const canPreAim = useMemo(() => {
+    if (snapshot.phase === 'gameover' || !hudTank || !hudTank.alive) {
+      return false;
+    }
+    if (mode === 'online') {
+      return hudTank.kind === 'human' && hudTank.slotIndex === mySlotIndex;
+    }
+    return hudTank.kind === 'human';
+  }, [snapshot.phase, hudTank, mode, mySlotIndex]);
 
   const effectiveMySlot = hudTank?.slotIndex ?? null;
 
@@ -159,30 +171,39 @@ export function BattleScreen({
     }
   }, [snapshot.turnNumber, snapshot.activeSlotIndex, hudTank, canControlActive]);
 
+  const victoryPlayedRef = useRef(false);
   useEffect(() => {
     if (snapshot.phase === 'gameover') {
-      sound.playVictory();
+      if (!victoryPlayedRef.current) {
+        victoryPlayedRef.current = true;
+        sound.playVictory();
+      }
+    } else {
+      victoryPlayedRef.current = false;
     }
   }, [snapshot.phase]);
 
-  // Continuous hold loops for Move & Angle
+  // Continuous hold loops for Move (active turn only) & Angle (any alive pre-aimable turn)
   const holdMoveRef = useRef<-1 | 0 | 1>(0);
   const holdAngleRef = useRef<-1 | 0 | 1>(0);
   const activeTankRef = useRef(activeTank);
   activeTankRef.current = activeTank;
+  const hudTankRef = useRef(hudTank);
+  hudTankRef.current = hudTank;
   const canControlRef = useRef(canControlActive);
   canControlRef.current = canControlActive;
+  const canPreAimRef = useRef(canPreAim);
+  canPreAimRef.current = canPreAim;
 
   useEffect(() => {
     const interval = window.setInterval(() => {
-      if (!canControlRef.current || !activeTankRef.current) return;
-      if (holdMoveRef.current !== 0) {
+      if (canControlRef.current && activeTankRef.current && holdMoveRef.current !== 0) {
         onMove(holdMoveRef.current, 0.05);
       }
-      if (holdAngleRef.current !== 0) {
-        const nextAng = Math.max(5, Math.min(85, activeTankRef.current.aimAngleDeg + holdAngleRef.current * 2));
-        if (nextAng !== activeTankRef.current.aimAngleDeg) {
-          onAimChange({ aimAngleDeg: nextAng });
+      if (canPreAimRef.current && hudTankRef.current && holdAngleRef.current !== 0) {
+        const nextAng = Math.max(5, Math.min(85, hudTankRef.current.aimAngleDeg + holdAngleRef.current * 2));
+        if (nextAng !== hudTankRef.current.aimAngleDeg) {
+          onAimChange(hudTankRef.current.slotIndex, { aimAngleDeg: nextAng });
         }
       }
     }, 50);
@@ -241,16 +262,19 @@ export function BattleScreen({
   // Keyboard support for PC browser testing & play
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!canControlRef.current || !activeTankRef.current) return;
-      if (e.key === 'ArrowLeft') holdMoveRef.current = -1;
-      else if (e.key === 'ArrowRight') holdMoveRef.current = 1;
-      else if (e.key === 'ArrowUp') holdAngleRef.current = 1;
-      else if (e.key === 'ArrowDown') holdAngleRef.current = -1;
-      else if (e.key === '1') onAimChange({ weaponSlot: 1 });
-      else if (e.key === '2') onAimChange({ weaponSlot: 2 });
-      else if (e.code === 'Space' && !e.repeat) {
-        e.preventDefault();
-        setCharging(true);
+      if (canControlRef.current && activeTankRef.current) {
+        if (e.key === 'ArrowLeft') holdMoveRef.current = -1;
+        else if (e.key === 'ArrowRight') holdMoveRef.current = 1;
+        else if (e.code === 'Space' && !e.repeat) {
+          e.preventDefault();
+          setCharging(true);
+        }
+      }
+      if (canPreAimRef.current && hudTankRef.current) {
+        if (e.key === 'ArrowUp') holdAngleRef.current = 1;
+        else if (e.key === 'ArrowDown') holdAngleRef.current = -1;
+        else if (e.key === '1') onAimChange(hudTankRef.current.slotIndex, { weaponSlot: 1 });
+        else if (e.key === '2') onAimChange(hudTankRef.current.slotIndex, { weaponSlot: 2 });
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
@@ -269,7 +293,6 @@ export function BattleScreen({
     };
   }, [charging, onAimChange, triggerFire]);
 
-  const btnSz = isLandscape ? '38px' : '44px';
   const hudDef = hudTank ? TANKS[hudTank.tankId] : null;
   const mapDef = MAPS[snapshot.mapId];
   const prevPower = hudTank?.lastPower ?? null;
@@ -298,14 +321,13 @@ export function BattleScreen({
         <BattlefieldCanvas
           snapshot={snapshot}
           mySlotIndex={effectiveMySlot}
-          canControlActive={canControlActive}
+          canPreAim={canPreAim}
           cameraMode={cameraMode}
           snapToken={snapToken}
           aimPowerPreview={chargePower}
-          pendingResolution={pendingResolution}
           assets={assets}
-          onAnimationComplete={onAnimationComplete}
-          onDirectAim={(facing, aimAngleDeg) => onAimChange({ facing, aimAngleDeg })}
+          liveMatchRef={liveMatchRef}
+          eventQueueRef={eventQueueRef}
         />
       </div>
 
@@ -379,7 +401,7 @@ export function BattleScreen({
               )}
             </div>
             <div style={{ fontSize: '11px', color: activeTank?.color ?? '#cbd5e1', fontWeight: 800 }}>
-              {pendingResolution
+              {isResolving
                 ? '포탄 착탄 / 연출 중...'
                 : activeTank
                   ? `${activeTank.name} 턴 (${snapshot.turnTimeLeftSec}s)`
@@ -534,7 +556,7 @@ export function BattleScreen({
       </div>
 
       {/* Turn Status Banner when waiting for AI or another Human */}
-      {snapshot.phase === 'aiming' && !canControlActive && !pendingResolution && activeTank && (
+      {snapshot.phase === 'aiming' && !canControlActive && !isResolving && activeTank && (
         <div
           style={{
             position: 'absolute',
@@ -582,398 +604,40 @@ export function BattleScreen({
         </div>
       )}
 
-      {/* Embedded Translucent Bottom Fortress Control Deck (Pinned at Bottom Safe Area) */}
-      <div
-        style={{
-          position: 'absolute',
-          left: 'max(env(safe-area-inset-left, 0px), 8px)',
-          right: 'max(env(safe-area-inset-right, 0px), 8px)',
-          bottom: 'max(env(safe-area-inset-bottom, 0px), 8px)',
-          zIndex: 20,
-          background: 'rgba(9, 15, 29, 0.62)',
-          backdropFilter: 'blur(8px)',
-          WebkitBackdropFilter: 'blur(8px)',
-          border: '1px solid rgba(255, 255, 255, 0.2)',
-          borderRadius: '14px',
-          padding: isLandscape ? '6px 8px' : '8px 10px',
-          display: 'flex',
-          flexDirection: isLandscape ? 'row' : 'column',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: isLandscape ? '6px' : '8px',
-          opacity: canControlActive ? 1 : 0.72,
-          boxShadow: '0 8px 28px rgba(0, 0, 0, 0.45)',
+      {/* Steampunk Brass & Gunmetal Bottom Fortress Control Deck */}
+      <BottomControlPanel
+        hudTank={hudTank}
+        hudDef={hudDef}
+        canControlActive={canControlActive}
+        canPreAim={canPreAim}
+        isLandscape={isLandscape}
+        charging={charging}
+        chargePower={chargePower}
+        prevPower={prevPower}
+        onMoveHold={(dir) => {
+          holdMoveRef.current = dir;
         }}
-      >
-        {/* Left: Move + Angle + Stats */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: isLandscape ? 'nowrap' : 'wrap', justifyContent: 'center' }}>
-          {/* Move Left / Right */}
-          <div style={{ display: 'flex', gap: '4px' }}>
-            <button
-              disabled={!canControlActive}
-              onPointerDown={() => {
-                holdMoveRef.current = -1;
-              }}
-              onPointerUp={() => {
-                holdMoveRef.current = 0;
-              }}
-              onPointerCancel={() => {
-                holdMoveRef.current = 0;
-              }}
-              onPointerLeave={() => {
-                holdMoveRef.current = 0;
-              }}
-              aria-label="왼쪽 이동"
-              style={{
-                width: btnSz,
-                height: btnSz,
-                minWidth: btnSz,
-                minHeight: btnSz,
-                borderRadius: '10px',
-                background: 'linear-gradient(180deg, #334155, #1e293b)',
-                border: '1px solid #475569',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <ChevronLeft size={20} />
-            </button>
-            <button
-              disabled={!canControlActive}
-              onPointerDown={() => {
-                holdMoveRef.current = 1;
-              }}
-              onPointerUp={() => {
-                holdMoveRef.current = 0;
-              }}
-              onPointerCancel={() => {
-                holdMoveRef.current = 0;
-              }}
-              onPointerLeave={() => {
-                holdMoveRef.current = 0;
-              }}
-              aria-label="오른쪽 이동"
-              style={{
-                width: btnSz,
-                height: btnSz,
-                minWidth: btnSz,
-                minHeight: btnSz,
-                borderRadius: '10px',
-                background: 'linear-gradient(180deg, #334155, #1e293b)',
-                border: '1px solid #475569',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <ChevronRight size={20} />
-            </button>
-          </div>
+        onAngleHold={(dir) => {
+          holdAngleRef.current = dir;
+        }}
+        onFlipFacing={() => {
+          if (!canPreAim || !hudTank) return;
+          onAimChange(hudTank.slotIndex, { facing: hudTank.facing === 1 ? -1 : 1 });
+        }}
+        onSelectWeapon={(slot) => {
+          if (!canPreAim || !hudTank) return;
+          onAimChange(hudTank.slotIndex, { weaponSlot: slot });
+        }}
+        onUseItem={onUseItem}
+        onStartCharge={() => setCharging(true)}
+        onReleaseFire={() => triggerFire()}
+        onCancelCharge={() => setCharging(false)}
+        onFirePrevPower={(pwr) => triggerFire(pwr)}
+        onPassTurn={onPassTurn}
+      />
 
-          {/* Angle Up / Down + Readout */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-            <button
-              disabled={!canControlActive}
-              onPointerDown={() => {
-                holdAngleRef.current = 1;
-              }}
-              onPointerUp={() => {
-                holdAngleRef.current = 0;
-              }}
-              onPointerCancel={() => {
-                holdAngleRef.current = 0;
-              }}
-              onPointerLeave={() => {
-                holdAngleRef.current = 0;
-              }}
-              aria-label="포각 올리기"
-              style={{
-                width: btnSz,
-                height: btnSz,
-                minWidth: btnSz,
-                minHeight: btnSz,
-                borderRadius: '10px',
-                background: 'linear-gradient(180deg, #334155, #1e293b)',
-                border: '1px solid #475569',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <ChevronUp size={20} />
-            </button>
-
-            <div
-              style={{
-                minWidth: isLandscape ? '54px' : '64px',
-                textAlign: 'center',
-                background: '#0f172a',
-                borderRadius: '10px',
-                padding: '3px 5px',
-                border: '1px solid #334155',
-              }}
-            >
-              <div style={{ fontSize: isLandscape ? '14px' : '16px', fontWeight: 900, color: '#38bdf8' }}>
-                {hudTank?.aimAngleDeg ?? 45}°
-              </div>
-              <div style={{ fontSize: '9px', color: '#94a3b8' }}>
-                연료 {Math.round(hudTank?.fuel ?? 0)}
-              </div>
-            </div>
-
-            <button
-              disabled={!canControlActive}
-              onPointerDown={() => {
-                holdAngleRef.current = -1;
-              }}
-              onPointerUp={() => {
-                holdAngleRef.current = 0;
-              }}
-              onPointerCancel={() => {
-                holdAngleRef.current = 0;
-              }}
-              onPointerLeave={() => {
-                holdAngleRef.current = 0;
-              }}
-              aria-label="포각 내리기"
-              style={{
-                width: btnSz,
-                height: btnSz,
-                minWidth: btnSz,
-                minHeight: btnSz,
-                borderRadius: '10px',
-                background: 'linear-gradient(180deg, #334155, #1e293b)',
-                border: '1px solid #475569',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <ChevronDown size={20} />
-            </button>
-          </div>
-        </div>
-
-        {/* Center: Weapons 1 & 2 + 4 Items (always locked to player's own tank) */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: isLandscape ? 'nowrap' : 'wrap', justifyContent: 'center' }}>
-          {hudDef &&
-            hudDef.weapons.map((w) => {
-              const selected = hudTank?.selectedWeapon === w.slot;
-              return (
-                <button
-                  key={w.slot}
-                  disabled={!canControlActive}
-                  onClick={() => {
-                    sound.playClick();
-                    onAimChange({ weaponSlot: w.slot });
-                  }}
-                  style={{
-                    height: btnSz,
-                    padding: isLandscape ? '0 7px' : '0 10px',
-                    borderRadius: '10px',
-                    background: selected ? 'linear-gradient(180deg, #0284c7, #0369a1)' : '#1e293b',
-                    border: `1.5px solid ${selected ? '#7dd3fc' : '#334155'}`,
-                    display: 'flex',
-                    flexDirection: 'column',
-                    justifyContent: 'center',
-                    alignItems: 'flex-start',
-                    minWidth: isLandscape ? '60px' : '72px',
-                  }}
-                >
-                  <span style={{ fontSize: '11px', fontWeight: 800, color: '#fff', whiteSpace: 'nowrap' }}>
-                    {w.slot}.{w.shortName}
-                  </span>
-                  <span style={{ fontSize: '9px', color: '#cbd5e1', whiteSpace: 'nowrap' }}>
-                    DMG {w.damage}
-                    {w.projectileCount > 1 ? `×${w.projectileCount}` : ''}
-                  </span>
-                </button>
-              );
-            })}
-
-          {/* 4 Items */}
-          {(['double', 'power', 'repair', 'teleport'] as ItemId[]).map((itemId) => {
-            const count = hudTank?.items[itemId] ?? 0;
-            const isApplied = hudTank?.activeItem === itemId;
-            return (
-              <button
-                key={itemId}
-                disabled={!canControlActive || count <= 0}
-                onClick={() => {
-                  sound.playClick();
-                  onUseItem(itemId);
-                }}
-                title={ITEMS[itemId].description}
-                style={{
-                  width: btnSz,
-                  height: btnSz,
-                  minWidth: btnSz,
-                  minHeight: btnSz,
-                  borderRadius: '10px',
-                  background: isApplied ? '#eab308' : '#1e293b',
-                  border: `1.5px solid ${isApplied ? '#fef08a' : count > 0 ? '#475569' : '#1e293b'}`,
-                  opacity: count > 0 || isApplied ? 1 : 0.35,
-                  position: 'relative',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  padding: '4px',
-                }}
-              >
-                <img
-                  src={getItemPropUrl(itemId)}
-                  alt={ITEMS[itemId].name}
-                  style={{ width: isLandscape ? '24px' : '28px', height: isLandscape ? '24px' : '28px', objectFit: 'contain', pointerEvents: 'none' }}
-                />
-                <span
-                  style={{
-                    position: 'absolute',
-                    bottom: '-2px',
-                    right: '-2px',
-                    background: '#0f172a',
-                    color: '#f8fafc',
-                    fontSize: '9px',
-                    fontWeight: 800,
-                    padding: '0 4px',
-                    borderRadius: '6px',
-                    border: '1px solid #475569',
-                  }}
-                >
-                  {count}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Right: Power Bar (with Prev marker) + Hold FIRE + Pass */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: isLandscape ? '6px' : '8px',
-            flex: isLandscape ? '1 1 190px' : '0 0 auto',
-            width: isLandscape ? 'auto' : '100%',
-            maxWidth: '420px',
-          }}
-        >
-          {/* Power Gauge */}
-          <div style={{ flex: 1, minWidth: '84px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', marginBottom: '3px' }}>
-              <span style={{ fontWeight: 800, color: '#fbbf24' }}>파워 {chargePower}%</span>
-              {prevPower !== null && (
-                <button
-                  disabled={!canControlActive}
-                  onClick={() => triggerFire(prevPower)}
-                  style={{
-                    fontSize: '10px',
-                    fontWeight: 800,
-                    color: '#38bdf8',
-                    textDecoration: 'underline',
-                  }}
-                >
-                  직전 {prevPower}% 발사
-                </button>
-              )}
-            </div>
-            <div
-              style={{
-                height: '18px',
-                background: '#020617',
-                borderRadius: '999px',
-                border: '1px solid #475569',
-                position: 'relative',
-                overflow: 'hidden',
-              }}
-            >
-              <div
-                style={{
-                  width: `${chargePower}%`,
-                  height: '100%',
-                  background: 'linear-gradient(90deg, #22c55e 0%, #eab308 55%, #ef4444 100%)',
-                  transition: charging ? 'none' : 'width 0.1s ease',
-                }}
-              />
-              {prevPower !== null && (
-                <div
-                  title={`직전 파워 ${prevPower}%`}
-                  style={{
-                    position: 'absolute',
-                    left: `${prevPower}%`,
-                    top: 0,
-                    bottom: 0,
-                    width: '3px',
-                    background: '#ffffff',
-                    boxShadow: '0 0 6px #38bdf8',
-                  }}
-                />
-              )}
-            </div>
-          </div>
-
-          {/* Big Hold-to-Fire Button */}
-          <button
-            disabled={!canControlActive}
-            onPointerDown={() => {
-              if (!canControlActive) return;
-              setCharging(true);
-            }}
-            onPointerUp={() => {
-              if (charging) triggerFire();
-            }}
-            onPointerCancel={() => {
-              if (charging) setCharging(false);
-            }}
-            style={{
-              height: isLandscape ? '38px' : '46px',
-              padding: isLandscape ? '0 11px' : '0 18px',
-              borderRadius: '10px',
-              background: charging
-                ? 'linear-gradient(180deg, #f97316, #dc2626)'
-                : 'linear-gradient(180deg, #ef4444, #b91c1c)',
-              border: '2px solid #fca5a5',
-              fontSize: isLandscape ? '13px' : '14px',
-              fontWeight: 900,
-              color: '#fff',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '5px',
-              boxShadow: charging ? '0 0 18px rgba(249, 115, 22, 0.7)' : '0 4px 12px rgba(0,0,0,0.4)',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            <Flame size={16} />
-            <span>{charging ? '떼면 발사!' : isLandscape ? '발사 (홀드)' : '꾹 눌러 발사'}</span>
-          </button>
-
-          <button
-            disabled={!canControlActive}
-            onClick={() => {
-              sound.playClick();
-              onPassTurn();
-            }}
-            title="턴 넘기기"
-            style={{
-              width: btnSz,
-              height: btnSz,
-              minWidth: btnSz,
-              minHeight: btnSz,
-              borderRadius: '10px',
-              background: '#1e293b',
-              border: '1px solid #475569',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            <SkipForward size={18} />
-          </button>
-        </div>
-      </div>
-
-      {/* Game Over Victory Modal (wait until projectile impact / tank collapse animation finishes) */}
-      {snapshot.phase === 'gameover' && !pendingResolution && (
+      {/* Game Over Victory Modal (only reached after all impacts, falls, and post-impact settling finish) */}
+      {snapshot.phase === 'gameover' && (
         <div
           style={{
             position: 'fixed',

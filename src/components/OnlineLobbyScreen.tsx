@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, Bot, Check, Crown, Play, Plus, RefreshCw, Send, Server, Trash2, User, Wifi } from 'lucide-react';
+import { ArrowLeft, Bot, Check, ChevronDown, Crown, Play, Plus, RefreshCw, Send, Server, Trash2, User, Wifi } from 'lucide-react';
 import { sound } from '../audio/soundSynth';
-import { MAP_LIST, SLOT_COLORS, TANK_LIST, TEAM_COLORS, TEAM_NAMES } from '../engine/tanks';
+import { MAP_LIST, SLOT_COLORS, TANK_LIST, TANKS, TEAM_COLORS, TEAM_NAMES } from '../engine/tanks';
 import type { MapId, TankId, TeamMode } from '../engine/types';
 import type { RoomState, RoomSummary } from '../engine/protocol';
 import {
@@ -10,12 +10,15 @@ import {
   getInitialServerUrl,
   getSavedNickname,
 } from '../net/fortressClient';
+import { TankSelectModal } from './TankSelectModal';
 
 export interface OnlineLobbyScreenProps {
   client: FortressWsClient;
   room: RoomState | null;
   rooms: RoomSummary[];
   chatLog: Array<{ sender: string; color: string; text: string; ts: number }>;
+  defaultTankId?: TankId;
+  onDefaultTankChange?: (tankId: TankId) => void;
   onBack: () => void;
 }
 
@@ -24,6 +27,8 @@ export function OnlineLobbyScreen({
   room,
   rooms,
   chatLog,
+  defaultTankId = 'titan',
+  onDefaultTankChange,
   onBack,
 }: OnlineLobbyScreenProps) {
   const [serverUrl, setServerUrl] = useState(() => getInitialServerUrl());
@@ -33,6 +38,12 @@ export function OnlineLobbyScreen({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [joinCode, setJoinCode] = useState('');
   const [chatText, setChatText] = useState('');
+  const [tankPickerTarget, setTankPickerTarget] = useState<{
+    mode: 'me' | 'ai' | 'default';
+    slotIndex: number;
+    currentTankId: TankId;
+    title: string;
+  } | null>(null);
 
   useEffect(() => {
     return client.onStatus((st) => setConnStatus(st));
@@ -280,7 +291,40 @@ export function OnlineLobbyScreen({
         {/* Step 2: Room Browser */}
         {connStatus === 'connected' && !room && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', maxWidth: '720px', width: '100%', margin: '0 auto' }}>
-            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+              <button
+                onClick={() => {
+                  sound.playClick();
+                  setTankPickerTarget({
+                    mode: 'default',
+                    slotIndex: -1,
+                    currentTankId: defaultTankId,
+                    title: '내 출전 탱크 선택',
+                  });
+                }}
+                style={{
+                  height: '44px',
+                  padding: '0 12px',
+                  borderRadius: '12px',
+                  background: 'rgba(15, 23, 42, 0.9)',
+                  border: '1.5px solid #fbbf24',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  fontSize: '12px',
+                  fontWeight: 800,
+                  color: '#fef08a',
+                }}
+              >
+                <img
+                  src={`/assets/tanks/${defaultTankId}_quarter.png`}
+                  alt={TANKS[defaultTankId].name}
+                  style={{ width: '32px', height: '26px', objectFit: 'contain' }}
+                />
+                <span>내 기체: {TANKS[defaultTankId].name}</span>
+                <ChevronDown size={14} />
+              </button>
+
               <button
                 onClick={() => {
                   sound.playClick();
@@ -289,7 +333,7 @@ export function OnlineLobbyScreen({
                     roomName: `${nickname}의 8인 전장`,
                     mapId: 'sky_citadel',
                     teamMode: 'teams2',
-                    tankId: 'titan',
+                    tankId: defaultTankId,
                   });
                 }}
                 style={{
@@ -393,7 +437,10 @@ export function OnlineLobbyScreen({
                     </div>
                     <button
                       disabled={r.phase !== 'lobby'}
-                      onClick={() => client.send({ type: 'join_room', roomId: r.roomId })}
+                      onClick={() => {
+                        sound.playClick();
+                        client.send({ type: 'join_room', roomId: r.roomId, tankId: defaultTankId });
+                      }}
                       style={{
                         height: '38px',
                         padding: '0 16px',
@@ -533,30 +580,44 @@ export function OnlineLobbyScreen({
                         <button
                           disabled={!isMe && !(isHost && s.kind === 'ai')}
                           onClick={() => {
-                            const nextTank =
-                              TANK_LIST[(TANK_LIST.findIndex((t) => t.id === s.tankId) + 1) % TANK_LIST.length].id;
+                            sound.playClick();
                             if (isMe) {
-                              client.send({ type: 'update_my_slot', tankId: nextTank as TankId });
-                            } else if (isHost && s.kind === 'ai') {
-                              client.send({
-                                type: 'set_slot_ai',
+                              setTankPickerTarget({
+                                mode: 'me',
                                 slotIndex: s.slotIndex,
-                                action: 'set_tank',
-                                tankId: nextTank as TankId,
+                                currentTankId: s.tankId,
+                                title: '내 탱크 선택',
+                              });
+                            } else if (isHost && s.kind === 'ai') {
+                              setTankPickerTarget({
+                                mode: 'ai',
+                                slotIndex: s.slotIndex,
+                                currentTankId: s.tankId,
+                                title: `${s.name} 기체 선택`,
                               });
                             }
                           }}
+                          title={isMe ? '클릭하여 탱크 선택 및 능력치 보기' : isHost && s.kind === 'ai' ? 'AI 탱크 변경' : tankDef.name}
                           style={{
-                            width: '50px',
-                            height: '42px',
-                            minWidth: '50px',
-                            minHeight: '42px',
-                            background: '#0f172a',
-                            borderRadius: '8px',
+                            position: 'relative',
+                            width: '56px',
+                            height: '46px',
+                            minWidth: '56px',
+                            minHeight: '46px',
+                            background: isMe
+                              ? 'radial-gradient(circle, rgba(250,204,21,0.18), #0f172a)'
+                              : '#0f172a',
+                            border: isMe
+                              ? '1.5px solid #fbbf24'
+                              : isHost && s.kind === 'ai'
+                                ? '1px solid #475569'
+                                : '1px solid transparent',
+                            borderRadius: '10px',
                             padding: '4px',
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'center',
+                            cursor: isMe || (isHost && s.kind === 'ai') ? 'pointer' : 'default',
                           }}
                         >
                           <img
@@ -564,6 +625,24 @@ export function OnlineLobbyScreen({
                             alt={tankDef.name}
                             style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}
                           />
+                          {(isMe || (isHost && s.kind === 'ai')) && (
+                            <span
+                              style={{
+                                position: 'absolute',
+                                bottom: '-4px',
+                                right: '-4px',
+                                background: isMe ? '#eab308' : '#334155',
+                                color: isMe ? '#0f172a' : '#f8fafc',
+                                fontSize: '8.5px',
+                                fontWeight: 900,
+                                padding: '0 4px',
+                                borderRadius: '5px',
+                                border: '1px solid #0f172a',
+                              }}
+                            >
+                              변경
+                            </span>
+                          )}
                         </button>
 
                         <div style={{ flex: 1, minWidth: 0 }}>
@@ -787,6 +866,31 @@ export function OnlineLobbyScreen({
             </button>
           )}
         </div>
+      )}
+
+      {tankPickerTarget && (
+        <TankSelectModal
+          initialTankId={tankPickerTarget.currentTankId}
+          title={tankPickerTarget.title}
+          confirmLabel={tankPickerTarget.mode === 'me' ? '전투 준비' : '선택 확정'}
+          onSelect={(tankId) => {
+            if (tankPickerTarget.mode === 'me') {
+              client.send({ type: 'update_my_slot', tankId });
+              onDefaultTankChange?.(tankId);
+            } else if (tankPickerTarget.mode === 'ai') {
+              client.send({
+                type: 'set_slot_ai',
+                slotIndex: tankPickerTarget.slotIndex,
+                action: 'set_tank',
+                tankId,
+              });
+            } else {
+              onDefaultTankChange?.(tankId);
+            }
+            setTankPickerTarget(null);
+          }}
+          onClose={() => setTankPickerTarget(null)}
+        />
       )}
     </div>
   );

@@ -59,6 +59,184 @@ export interface VfxWorldBuffers {
   lightningArcs: VfxLightningArc[];
 }
 
+export function spawnSignatureMuzzleVfx(
+  buf: VfxWorldBuffers,
+  x: number,
+  y: number,
+  angleRad: number,
+  seed: ProjectileSeed,
+): void {
+  const v = seed.projectileVisual;
+
+  // 1) Phoenix: roaring flame-jet cone
+  if (v === 'phoenix_fire' || v === 'phoenix_napalm') {
+    for (let i = 0; i < 20; i++) {
+      const spread = (Math.random() - 0.5) * 0.65;
+      const ang = angleRad + spread;
+      const spd = 95 + Math.random() * 195;
+      buf.particles.push({
+        x,
+        y,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd,
+        radius: 5 + Math.random() * 5.5,
+        color: i % 3 === 0 ? '#fef08a' : i % 2 === 0 ? '#fb923c' : '#ef4444',
+        alpha: 0.95,
+        life: 0.32 + Math.random() * 0.22,
+        maxLife: 0.54,
+        gravity: -35,
+        kind: 'ember',
+      });
+    }
+    return;
+  }
+
+  // 2) Gauss: expanding cyan-violet magnetic rail rings + plasma flash
+  if (v === 'gauss_plasma' || v === 'gauss_vortex') {
+    buf.shockwaves.push({
+      x: x + Math.cos(angleRad) * 6,
+      y: y + Math.sin(angleRad) * 6,
+      radius: 4,
+      maxRadius: 28,
+      color: v === 'gauss_vortex' ? '#c084fc' : '#67e8f9',
+      life: 0.24,
+      maxLife: 0.24,
+    });
+    for (let i = 0; i < 16; i++) {
+      const ang = angleRad + (Math.random() - 0.5) * 0.55;
+      const spd = 110 + Math.random() * 180;
+      buf.particles.push({
+        x,
+        y,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd,
+        radius: 2.8 + Math.random() * 3.5,
+        color: i % 2 === 0 ? '#67e8f9' : '#c084fc',
+        alpha: 1,
+        life: 0.28 + Math.random() * 0.14,
+        maxLife: 0.42,
+        gravity: 0,
+        kind: 'spark',
+      });
+    }
+    return;
+  }
+
+  // 3) Bolt: crackling Tesla muzzle lightning forks
+  if (v === 'bolt_arc' || v === 'bolt_emp') {
+    for (let i = 0; i < 3; i++) {
+      const ang = angleRad + (Math.random() - 0.5) * 1.1;
+      const reach = 26 + Math.random() * 20;
+      buf.lightningArcs.push({
+        points: buildJaggedBolt(x, y, x + Math.cos(ang) * reach, y + Math.sin(ang) * reach, 4, 9),
+        color: v === 'bolt_emp' && i === 0 ? '#fde047' : '#67e8f9',
+        width: 2.2,
+        life: 0.2,
+        maxLife: 0.2,
+      });
+    }
+    for (let i = 0; i < 12; i++) {
+      const ang = angleRad + (Math.random() - 0.5) * 0.9;
+      const spd = 80 + Math.random() * 130;
+      buf.particles.push({
+        x,
+        y,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd,
+        radius: 2.5 + Math.random() * 3,
+        color: i % 2 === 0 ? '#fef08a' : '#38bdf8',
+        alpha: 1,
+        life: 0.25,
+        maxLife: 0.25,
+        gravity: 0,
+        kind: 'spark',
+      });
+    }
+    return;
+  }
+
+  // 4) Venom & Gecko: pressurized bio-acid spray mist & droplets
+  if (v === 'venom_acid' || v === 'gecko_acid' || v === 'gecko_mortar') {
+    for (let i = 0; i < 14; i++) {
+      const ang = angleRad + (Math.random() - 0.5) * 0.85;
+      const spd = 65 + Math.random() * 125;
+      buf.particles.push({
+        x,
+        y,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd,
+        radius: 3.5 + Math.random() * 4.5,
+        color: i % 3 === 0 ? '#ecfccb' : i % 2 === 0 ? '#a3e635' : '#22c55e',
+        alpha: 0.92,
+        life: 0.34 + Math.random() * 0.2,
+        maxLife: 0.54,
+        gravity: 90,
+        kind: 'acid',
+      });
+    }
+    return;
+  }
+
+  // 5) Aquila Orbital Beacon: golden uplink pulse ring
+  if (v === 'aquila_beacon') {
+    buf.shockwaves.push({
+      x,
+      y,
+      radius: 4,
+      maxRadius: 34,
+      color: '#fde047',
+      life: 0.3,
+      maxLife: 0.3,
+    });
+  }
+
+  // 6) Spectre Stealth: sleek emerald Mach shock cone
+  if (v === 'spectre_stealth' || v === 'spectre_homing') {
+    buf.shockwaves.push({
+      x: x + Math.cos(angleRad) * 8,
+      y: y + Math.sin(angleRad) * 8,
+      radius: 3,
+      maxRadius: 22,
+      color: '#34d399',
+      life: 0.2,
+      maxLife: 0.2,
+    });
+  }
+
+  // 7) Heavy siege / rocket / autocannon default tailored blast
+  const isHeavy = v === 'titan_heavy' || v === 'titan_ap' || v === 'hammer_siege' || v === 'hammer_quake';
+  const isRapid = v === 'cyclone_bullet' || v === 'cyclone_storm';
+  if (isHeavy) {
+    buf.shockwaves.push({
+      x,
+      y,
+      radius: 4,
+      maxRadius: 28,
+      color: seed.color,
+      life: 0.24,
+      maxLife: 0.24,
+    });
+  }
+  const count = isRapid ? 8 : isHeavy ? 18 : 13;
+  for (let i = 0; i < count; i++) {
+    const ang = angleRad + (Math.random() - 0.5) * (isRapid ? 0.55 : 0.95);
+    const spd = (isRapid ? 95 : 70) + Math.random() * (isHeavy ? 165 : 135);
+    buf.particles.push({
+      x,
+      y,
+      vx: Math.cos(ang) * spd,
+      vy: Math.sin(ang) * spd,
+      radius: (isRapid ? 2.6 : 3.8) + Math.random() * (isHeavy ? 6 : 4.5),
+      color: i % 2 === 0 ? '#fef08a' : seed.color,
+      alpha: 1,
+      life: (isRapid ? 0.2 : 0.32) + Math.random() * 0.18,
+      maxLife: 0.5,
+      gravity: -15,
+      kind: isHeavy && i % 3 === 0 ? 'smoke' : 'spark',
+    });
+  }
+}
+
 export function drawCustomProjectile(
   ctx: CanvasRenderingContext2D,
   seed: ProjectileSeed,
@@ -481,6 +659,51 @@ export function spawnSignatureExplosion(
     });
   }
 
+  // Gauss singularity vortex: inward-pulling purple gravity core & implosion particles
+  if (v === 'gauss_vortex') {
+    buf.shockwaves.push({
+      x: imp.x,
+      y: imp.y,
+      radius: 10,
+      maxRadius: blastR * 2.5,
+      color: '#c084fc',
+      life: 0.72,
+      maxLife: 0.72,
+    });
+    for (let i = 0; i < 22; i++) {
+      const ang = (Math.PI * 2 * i) / 22 + Math.random() * 0.25;
+      const dist = blastR * (1.2 + Math.random() * 0.9);
+      const sx = imp.x + Math.cos(ang) * dist;
+      const sy = imp.y + Math.sin(ang) * dist;
+      buf.particles.push({
+        x: sx,
+        y: sy,
+        vx: (imp.x - sx) * 2.4,
+        vy: (imp.y - sy) * 2.4,
+        radius: 3 + Math.random() * 3.5,
+        color: i % 2 === 0 ? '#e879f9' : '#67e8f9',
+        alpha: 0.95,
+        life: 0.44,
+        maxLife: 0.44,
+        gravity: 0,
+        kind: 'spark',
+      });
+    }
+  }
+
+  // Spectre stealth / homing emerald precision reticle ring
+  if (v === 'spectre_stealth' || v === 'spectre_homing') {
+    buf.shockwaves.push({
+      x: imp.x,
+      y: imp.y,
+      radius: 4,
+      maxRadius: blastR * 2.2,
+      color: '#34d399',
+      life: 0.45,
+      maxLife: 0.45,
+    });
+  }
+
   // Sparks, debris, fire pillars & toxic splatter
   const sparkCount = v === 'cyclone_bullet' ? 20 : v === 'hammer_quake' ? 46 : 34;
   for (let i = 0; i < sparkCount; i++) {
@@ -704,8 +927,156 @@ export function drawTankAmbientEffects(
   ctx.restore();
 }
 
+interface TrackWheelSpec {
+  x: number;
+  y: number;
+  r: number;
+  isSprocket?: boolean;
+}
+
+interface TankTrackProfile {
+  wheels: TrackWheelSpec[];
+  loop: {
+    leftBotX: number;
+    rightBotX: number;
+    leftTopX: number;
+    rightTopX: number;
+    botY: number;
+    topY: number;
+    skirtedTop: boolean;
+  };
+}
+
+const TRACK_PROFILES: Partial<Record<TankId, TankTrackProfile>> = {
+  venom: {
+    wheels: [
+      { x: -0.39, y: -0.19, r: 0.068, isSprocket: true },
+      { x: -0.27, y: -0.12, r: 0.08 },
+      { x: -0.1, y: -0.12, r: 0.08 },
+      { x: 0.07, y: -0.12, r: 0.08 },
+      { x: 0.23, y: -0.12, r: 0.08 },
+      { x: 0.37, y: -0.17, r: 0.068, isSprocket: true },
+    ],
+    loop: { leftBotX: -0.31, rightBotX: 0.27, leftTopX: -0.43, rightTopX: 0.4, botY: -0.025, topY: -0.22, skirtedTop: true },
+  },
+  titan: {
+    wheels: [
+      { x: -0.36, y: -0.16, r: 0.07, isSprocket: true },
+      { x: -0.22, y: -0.12, r: 0.078 },
+      { x: -0.07, y: -0.12, r: 0.078 },
+      { x: 0.09, y: -0.12, r: 0.078 },
+      { x: 0.24, y: -0.12, r: 0.078 },
+      { x: 0.37, y: -0.16, r: 0.07, isSprocket: true },
+    ],
+    loop: { leftBotX: -0.34, rightBotX: 0.31, leftTopX: -0.43, rightTopX: 0.41, botY: -0.025, topY: -0.21, skirtedTop: true },
+  },
+  bolt: {
+    wheels: [
+      { x: -0.35, y: -0.15, r: 0.07, isSprocket: true },
+      { x: -0.21, y: -0.11, r: 0.075 },
+      { x: -0.06, y: -0.11, r: 0.075 },
+      { x: 0.09, y: -0.11, r: 0.075 },
+      { x: 0.23, y: -0.11, r: 0.075 },
+      { x: 0.35, y: -0.15, r: 0.07, isSprocket: true },
+    ],
+    loop: { leftBotX: -0.34, rightBotX: 0.31, leftTopX: -0.43, rightTopX: 0.41, botY: -0.025, topY: -0.21, skirtedTop: true },
+  },
+  aquila: {
+    wheels: [
+      { x: -0.37, y: -0.14, r: 0.058, isSprocket: true },
+      { x: -0.24, y: -0.095, r: 0.062 },
+      { x: -0.09, y: -0.095, r: 0.062 },
+      { x: 0.06, y: -0.095, r: 0.062 },
+      { x: 0.21, y: -0.095, r: 0.062 },
+      { x: 0.36, y: -0.14, r: 0.058, isSprocket: true },
+    ],
+    loop: { leftBotX: -0.31, rightBotX: 0.28, leftTopX: -0.42, rightTopX: 0.41, botY: -0.02, topY: -0.18, skirtedTop: true },
+  },
+  grizzly: {
+    wheels: [
+      { x: -0.41, y: -0.23, r: 0.085, isSprocket: true },
+      { x: -0.29, y: -0.13, r: 0.09 },
+      { x: -0.13, y: -0.13, r: 0.09 },
+      { x: 0.04, y: -0.13, r: 0.09 },
+      { x: 0.2, y: -0.13, r: 0.09 },
+      { x: 0.31, y: -0.22, r: 0.082, isSprocket: true },
+    ],
+    loop: { leftBotX: -0.34, rightBotX: 0.26, leftTopX: -0.46, rightTopX: 0.36, botY: -0.025, topY: -0.29, skirtedTop: false },
+  },
+  spectre: {
+    wheels: [
+      { x: -0.37, y: -0.18, r: 0.072, isSprocket: true },
+      { x: -0.26, y: -0.12, r: 0.082 },
+      { x: -0.13, y: -0.12, r: 0.082 },
+      { x: 0.0, y: -0.12, r: 0.082 },
+      { x: 0.13, y: -0.12, r: 0.082 },
+      { x: 0.26, y: -0.12, r: 0.082 },
+      { x: 0.36, y: -0.18, r: 0.072, isSprocket: true },
+    ],
+    loop: { leftBotX: -0.32, rightBotX: 0.29, leftTopX: -0.43, rightTopX: 0.41, botY: -0.025, topY: -0.22, skirtedTop: true },
+  },
+  phoenix: {
+    wheels: [
+      { x: -0.38, y: -0.16, r: 0.07, isSprocket: true },
+      { x: -0.25, y: -0.115, r: 0.08 },
+      { x: -0.1, y: -0.115, r: 0.08 },
+      { x: 0.04, y: -0.115, r: 0.08 },
+      { x: 0.19, y: -0.115, r: 0.08 },
+      { x: 0.32, y: -0.14, r: 0.07, isSprocket: true },
+    ],
+    loop: { leftBotX: -0.33, rightBotX: 0.31, leftTopX: -0.44, rightTopX: 0.41, botY: -0.025, topY: -0.21, skirtedTop: true },
+  },
+  cyclone: {
+    wheels: [
+      { x: -0.37, y: -0.15, r: 0.068, isSprocket: true },
+      { x: -0.26, y: -0.1, r: 0.072 },
+      { x: -0.13, y: -0.1, r: 0.072 },
+      { x: 0.0, y: -0.1, r: 0.072 },
+      { x: 0.13, y: -0.1, r: 0.072 },
+      { x: 0.25, y: -0.1, r: 0.072 },
+      { x: 0.36, y: -0.15, r: 0.068, isSprocket: true },
+    ],
+    loop: { leftBotX: -0.32, rightBotX: 0.3, leftTopX: -0.43, rightTopX: 0.41, botY: -0.02, topY: -0.19, skirtedTop: true },
+  },
+  stinger: {
+    wheels: [
+      { x: -0.4, y: -0.19, r: 0.075, isSprocket: true },
+      { x: -0.27, y: -0.11, r: 0.08 },
+      { x: -0.12, y: -0.11, r: 0.08 },
+      { x: 0.04, y: -0.11, r: 0.08 },
+      { x: 0.19, y: -0.11, r: 0.08 },
+      { x: 0.33, y: -0.18, r: 0.075, isSprocket: true },
+    ],
+    loop: { leftBotX: -0.33, rightBotX: 0.27, leftTopX: -0.45, rightTopX: 0.39, botY: -0.02, topY: -0.23, skirtedTop: true },
+  },
+  gauss: {
+    wheels: [
+      { x: -0.41, y: -0.2, r: 0.075, isSprocket: true },
+      { x: -0.29, y: -0.12, r: 0.085 },
+      { x: -0.14, y: -0.12, r: 0.085 },
+      { x: 0.02, y: -0.12, r: 0.085 },
+      { x: 0.18, y: -0.12, r: 0.085 },
+      { x: 0.33, y: -0.19, r: 0.075, isSprocket: true },
+    ],
+    loop: { leftBotX: -0.34, rightBotX: 0.27, leftTopX: -0.45, rightTopX: 0.39, botY: -0.02, topY: -0.23, skirtedTop: true },
+  },
+  hammer: {
+    wheels: [
+      { x: -0.39, y: -0.18, r: 0.072, isSprocket: true },
+      { x: -0.27, y: -0.11, r: 0.08 },
+      { x: -0.15, y: -0.11, r: 0.08 },
+      { x: -0.02, y: -0.11, r: 0.08 },
+      { x: 0.11, y: -0.11, r: 0.08 },
+      { x: 0.23, y: -0.11, r: 0.08 },
+      { x: 0.34, y: -0.18, r: 0.072, isSprocket: true },
+    ],
+    loop: { leftBotX: -0.34, rightBotX: 0.29, leftTopX: -0.44, rightTopX: 0.39, botY: -0.02, topY: -0.22, skirtedTop: true },
+  },
+};
+
 /**
- * Renders animated roadwheel hub rotation and crawling caterpillar track cleats when tank is driving.
+ * Renders physically synced closed-loop caterpillar track cleats and spinning roadwheels/sprockets,
+ * plus alternating articulated leg-stride feedback for Gecko.
  * Runs inside the local scaled/rotated chassis transform.
  */
 export function drawTankWheelMotion(
@@ -716,48 +1087,125 @@ export function drawTankWheelMotion(
   wheelPhase: number,
   moveActivity: number,
 ): void {
-  if (moveActivity <= 0.02 || tankId === 'gecko') return;
+  if (moveActivity <= 0.02) return;
+  const alpha = Math.min(0.92, moveActivity * 0.92);
 
-  const alpha = Math.min(0.85, moveActivity * 0.85);
+  // Gecko: 4-legged spider mech gait indicators (alternating foot pad step rings + joint pulse)
+  if (tankId === 'gecko') {
+    const footXs = [-0.4 * drawW, -0.16 * drawW, 0.15 * drawW, 0.41 * drawW];
+    ctx.save();
+    for (let i = 0; i < footXs.length; i++) {
+      const phaseOffset = i % 2 === 0 ? 0 : Math.PI;
+      const lift = Math.max(0, Math.sin(wheelPhase * 1.4 + phaseOffset));
+      if (lift > 0.1) {
+        ctx.strokeStyle = `rgba(163, 230, 53, ${alpha * lift * 0.7})`;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.ellipse(footXs[i], -1, 5 + lift * 2.5, 2.2, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      // Subtle hydraulic knee glint
+      ctx.fillStyle = `rgba(217, 249, 157, ${alpha * (0.35 + 0.5 * lift)})`;
+      ctx.beginPath();
+      ctx.arc(footXs[i] * 0.76, -drawH * (0.28 + lift * 0.03), 2.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+    return;
+  }
+
+  const profile = TRACK_PROFILES[tankId] ?? TRACK_PROFILES.titan!;
   ctx.save();
 
-  // Roadwheel centers along bottom caterpillar track bed
-  const wheelY = -drawH * 0.14;
-  const wheelRadius = Math.max(3.6, drawH * 0.085);
-  const wheelXs = [-drawW * 0.27, -drawW * 0.135, 0, drawW * 0.135, drawW * 0.27];
+  // 1) Rotating roadwheels & raised drive sprockets with spokes + orbiting lug bolts
+  const baseWheelR = Math.max(3.6, drawH * 0.08);
+  for (let wIdx = 0; wIdx < profile.wheels.length; wIdx++) {
+    const w = profile.wheels[wIdx];
+    const wx = w.x * drawW;
+    const wy = w.y * drawH;
+    const r = Math.max(3.2, w.r * drawH);
+    // Sprockets slightly smaller -> spin proportionally faster to match track linear speed
+    const ang = wheelPhase * (baseWheelR / r) + wIdx * 0.18;
 
-  for (let wIdx = 0; wIdx < wheelXs.length; wIdx++) {
-    const wx = wheelXs[wIdx];
-    const ang = wheelPhase + wIdx * 0.3;
     ctx.save();
-    ctx.translate(wx, wheelY);
+    ctx.translate(wx, wy);
     ctx.rotate(ang);
 
-    // Subtle spinning hub spoke cross so individual wheel rotation is crisp and visible
-    ctx.strokeStyle =
+    const spokeColor =
       tankId === 'gauss'
-        ? `rgba(103, 232, 249, ${alpha * 0.85})`
-        : `rgba(226, 232, 240, ${alpha * 0.55})`;
-    ctx.lineWidth = 1.4;
+        ? `rgba(103, 232, 249, ${alpha * 0.9})`
+        : w.isSprocket
+          ? `rgba(253, 224, 71, ${alpha * 0.55})`
+          : `rgba(226, 232, 240, ${alpha * 0.62})`;
+
+    ctx.strokeStyle = spokeColor;
+    ctx.lineWidth = 1.3;
     ctx.beginPath();
-    ctx.moveTo(-wheelRadius * 0.72, 0);
-    ctx.lineTo(wheelRadius * 0.72, 0);
-    ctx.moveTo(0, -wheelRadius * 0.72);
-    ctx.lineTo(0, wheelRadius * 0.72);
+    ctx.moveTo(-r * 0.68, 0);
+    ctx.lineTo(r * 0.68, 0);
+    ctx.moveTo(0, -r * 0.68);
+    ctx.lineTo(0, r * 0.68);
     ctx.stroke();
+
+    // 4 orbiting lug rivets on wheel hub
+    ctx.fillStyle = `rgba(248, 250, 252, ${alpha * 0.68})`;
+    for (let b = 0; b < 4; b++) {
+      const ba = (Math.PI * 0.5) * b + Math.PI * 0.25;
+      ctx.beginPath();
+      ctx.arc(Math.cos(ba) * r * 0.42, Math.sin(ba) * r * 0.42, 0.95, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.restore();
   }
 
-  // Crawling track cleat notches along the bottom tread line
-  const trackLeft = -drawW * 0.34;
-  const trackRight = drawW * 0.32;
-  const trackSpan = trackRight - trackLeft;
-  const cleatCount = 8;
-  const step = trackSpan / cleatCount;
-  const offset = ((wheelPhase * 5.5) % step + step) % step;
-  ctx.fillStyle = `rgba(15, 23, 42, ${alpha * 0.75})`;
-  for (let cx = trackLeft + offset; cx <= trackRight; cx += step) {
-    ctx.fillRect(cx - 1.5, -2.5, 3, 2.5);
+  // 2) Closed-loop caterpillar track belt parameterized by arc-length (zero ground slippage!)
+  const { leftBotX, rightBotX, leftTopX, rightTopX, botY, topY, skirtedTop } = profile.loop;
+  const pRB = { x: rightBotX * drawW, y: botY * drawH };
+  const pLB = { x: leftBotX * drawW, y: botY * drawH };
+  const pLT = { x: leftTopX * drawW, y: topY * drawH };
+  const pRT = { x: rightTopX * drawW, y: topY * drawH };
+
+  // Segments in rolling forward direction (+x):
+  // Bottom (+x -> -x), Rear ramp (-x bottom -> top), Top return (-x -> +x), Front ramp (+x top -> bottom)
+  const segments: Array<{ ax: number; ay: number; bx: number; by: number; len: number; isTop: boolean }> = [
+    { ax: pRB.x, ay: pRB.y, bx: pLB.x, by: pLB.y, len: Math.hypot(pLB.x - pRB.x, pLB.y - pRB.y), isTop: false },
+    { ax: pLB.x, ay: pLB.y, bx: pLT.x, by: pLT.y, len: Math.hypot(pLT.x - pLB.x, pLT.y - pLB.y), isTop: false },
+    { ax: pLT.x, ay: pLT.y, bx: pRT.x, by: pRT.y, len: Math.hypot(pRT.x - pLT.x, pRT.y - pLT.y), isTop: true },
+    { ax: pRT.x, ay: pRT.y, bx: pRB.x, by: pRB.y, len: Math.hypot(pRB.x - pRT.x, pRB.y - pRT.y), isTop: false },
+  ];
+  const perimeter = segments.reduce((sum, s) => sum + s.len, 0);
+  const cleatCount = 22;
+  const step = perimeter / cleatCount;
+  // Exact linear belt distance matched to wheel rim rotation: wheelPhase * baseWheelR
+  const linearTravel = wheelPhase * Math.max(4.2, baseWheelR);
+  const shift = ((linearTravel % step) + step) % step;
+
+  for (let i = 0; i < cleatCount; i++) {
+    const distOnLoop = (i * step + shift) % perimeter;
+    let rem = distOnLoop;
+    for (const seg of segments) {
+      if (rem <= seg.len || seg === segments[segments.length - 1]) {
+        if (seg.isTop && skirtedTop) break;
+        const frac = seg.len > 0 ? Math.min(1, rem / seg.len) : 0;
+        const lx = seg.ax + (seg.bx - seg.ax) * frac;
+        const ly = seg.ay + (seg.by - seg.ay) * frac;
+        const tangAngle = Math.atan2(seg.by - seg.ay, seg.bx - seg.ax);
+
+        ctx.save();
+        ctx.translate(lx, ly);
+        ctx.rotate(tangAngle);
+        ctx.fillStyle = `rgba(12, 10, 9, ${alpha * 0.85})`;
+        ctx.fillRect(-1.8, -1.6, 3.6, 3.0);
+        ctx.fillStyle =
+          tankId === 'gauss'
+            ? `rgba(103, 232, 249, ${alpha * 0.65})`
+            : `rgba(214, 211, 209, ${alpha * 0.55})`;
+        ctx.fillRect(-1.3, 0.4, 2.6, 1.0);
+        ctx.restore();
+        break;
+      }
+      rem -= seg.len;
+    }
   }
 
   ctx.restore();

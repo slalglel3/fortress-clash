@@ -216,9 +216,45 @@ export interface ProjectilePathPoint {
   active: boolean;
 }
 
+export interface TurnLaunchPayload {
+  turnNumber: number;
+  shooterSlotIndex: number;
+  shooterPreX: number;
+  shooterPreY: number;
+  shooterPreSlopeDeg: number;
+  weaponSlot: WeaponSlot;
+  usedItem: ItemId | null;
+  power: number;
+  angleDeg: number;
+  facing: 1 | -1;
+  projectiles: ProjectileSeed[];
+  windUsed: number;
+  suddenDeathActive: boolean;
+  shooterLastPower: number;
+}
+
+export interface LiveProjectileView {
+  seed: ProjectileSeed;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  launched: boolean;
+  impacted: boolean;
+}
+
+export type MatchStepEvent =
+  | { id: number; kind: 'muzzle'; seed: ProjectileSeed; x: number; y: number; angleRad: number }
+  | { id: number; kind: 'impact'; seed: ProjectileSeed; impact: ProjectileImpact }
+  | { id: number; kind: 'bungee'; slotIndex: number; x: number; y: number }
+  | { id: number; kind: 'turn_pass'; slotIndex: number; x: number; y: number };
+
 export interface TurnResolution {
   turnNumber: number;
   shooterSlotIndex: number;
+  shooterPreX?: number;
+  shooterPreY?: number;
+  shooterPreSlopeDeg?: number;
   weaponSlot: WeaponSlot;
   usedItem: ItemId | null;
   power: number;

@@ -1,6 +1,8 @@
 import { MAPS } from './tanks.js';
 import type { CraterEvent, MapId } from './types.js';
 
+export const MIN_CLIMB_FEATURE_HEIGHT = 12;
+
 export function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
   return function next() {
@@ -228,10 +230,11 @@ export class TerrainMask {
       return { y: currentFootY, grounded: false, slopeDeg: 0 };
     }
     const tanMax = climbAngleDeg >= 89 ? 999 : Math.tan((climbAngleDeg * Math.PI) / 180);
-    const searchUp = Math.min(maxStepUpPx, Math.max(4, stepRunPx * tanMax + 3));
+    // Allow probing high enough for tank treads to clear small surface bumps/pebbles <= MIN_CLIMB_FEATURE_HEIGHT
+    const searchUp = Math.max(maxStepUpPx, MIN_CLIMB_FEATURE_HEIGHT + 4);
     const probeStart = Math.max(0, currentFootY - searchUp);
 
-    // If the top of the climb search window is already inside solid rock (90+ deg wall or overhang), block immediately
+    // If solid rock blocks the upper tread/hull clearance above small pebbles, reject immediately (wall/overhang)
     if (this.isSolidWorld(wx, probeStart)) {
       return { y: currentFootY, grounded: false, slopeDeg: 0 };
     }
@@ -241,38 +244,48 @@ export class TerrainMask {
       return { y: currentFootY, grounded: false, slopeDeg: 0 };
     }
 
-    // Require clear air directly above the landing cell and headroom for hull
+    // Require clear air directly above landing surface and hull headroom
     if (
       (surfaceY >= this.cellSize && this.isSolidWorld(wx, surfaceY - this.cellSize)) ||
-      (surfaceY >= 10 && this.isSolidWorld(wx, surfaceY - 10))
+      (surfaceY >= 14 && this.isSolidWorld(wx, surfaceY - 14)) ||
+      (surfaceY >= 22 && this.isSolidWorld(wx, surfaceY - 22))
     ) {
       return { y: currentFootY, grounded: false, slopeDeg: 0 };
     }
 
-    // Uphill climb slope verification against tank's actual climbAngleDeg
+    // Uphill climb slope verification: small bumps/pebbles (<= MIN_CLIMB_FEATURE_HEIGHT) are rolled over by treads;
+    // real terrain features taller than MIN_CLIMB_FEATURE_HEIGHT strictly enforce tank climbAngleDeg
     if (climbAngleDeg < 89 && surfaceY < currentFootY) {
-      const rise = currentFootY - surfaceY;
-      // Reject multi-cell vertical jumps exceeding climb slope
-      if (rise > this.cellSize && rise > stepRunPx * tanMax + 1.5) {
-        return { y: currentFootY, grounded: false, slopeDeg: 0 };
-      }
-      // Measure true local slope across ahead look-distance (avoids 2px grid aliasing bypassing steep slopes)
-      const lookX = wx + dir * 4;
-      const lookProbeY = Math.max(0, surfaceY - 22);
-      if (this.isSolidWorld(lookX, lookProbeY)) {
-        return { y: currentFootY, grounded: false, slopeDeg: 0 };
-      }
-      const lookSurface = this.findSurfaceBelow(lookX, lookProbeY);
-      if (lookSurface !== null) {
-        const localRise = currentFootY - lookSurface;
-        const localRun = stepRunPx + 4;
-        if (localRise > localRun * tanMax + 1.5) {
+      const stepRise = currentFootY - surfaceY;
+      let peakAheadRise = stepRise;
+      const lookProbeY = Math.max(0, currentFootY - Math.max(searchUp + 18, 36));
+      const lookOffsets = [6, 12, 16];
+
+      for (const offset of lookOffsets) {
+        const lx = wx + dir * offset;
+        if (lx < 12 || lx > this.width - 12) continue;
+        // Solid rock well above tread clearance indicates a tall cliff or cave wall directly ahead
+        if (this.isSolidWorld(lx, lookProbeY) && this.isSolidWorld(lx, Math.max(0, currentFootY - 14))) {
           return { y: currentFootY, grounded: false, slopeDeg: 0 };
         }
+        const lookSurface = this.findSurfaceBelow(lx, lookProbeY);
+        if (lookSurface !== null) {
+          const localRise = currentFootY - lookSurface;
+          if (localRise > peakAheadRise) peakAheadRise = localRise;
+          const localRun = stepRunPx + offset;
+          if (localRise > MIN_CLIMB_FEATURE_HEIGHT && localRise > localRun * tanMax + 2) {
+            return { y: currentFootY, grounded: false, slopeDeg: 0 };
+          }
+        }
+      }
+
+      // Also enforce step-level slope if the terrain rise itself exceeds pebble clearance
+      if (peakAheadRise > MIN_CLIMB_FEATURE_HEIGHT && stepRise > stepRunPx * tanMax + 2.5) {
+        return { y: currentFootY, grounded: false, slopeDeg: 0 };
       }
     }
 
-    if (surfaceY <= currentFootY + 4) {
+    if (surfaceY <= currentFootY + MIN_CLIMB_FEATURE_HEIGHT) {
       return {
         y: surfaceY,
         grounded: true,
